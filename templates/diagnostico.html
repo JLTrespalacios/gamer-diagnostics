@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block title %}{{ t("diag_title") }} - {{ t("brand") }}{% endblock %}
+{% block content %}
+  <div id="diagRoot" class="diag">
+    <header class="dash-header">
+      <div class="dash-title">
+        <div class="stepper">
+          <span class="step"><span class="step-dot"></span>{{ t("step_2_3") }}</span>
+          <span class="muted">{{ t("flow_reg_diag_chat") }}</span>
+        </div>
+        <h1>{{ t("diag_header") }}</h1>
+        <p class="muted">{{ t("diag_sub") }}</p>
+      </div>
+    </header>
+
+    <section class="stat-grid">
+      <div class="stat-card stat-overall">
+        <div class="stat-head">
+          <div class="stat-title">{{ t("overall_title") }}</div>
+          <div class="badge badge-{{ diagnosis.estado|lower }}">{{ diagnosis.estado }}</div>
+        </div>
+        <div class="ring ring-lg" style="--p: {{ diagnosis.overall_score }};">
+          <div class="ring-content">
+            <div class="ring-value">{{ diagnosis.overall_score }}<span class="ring-suffix">%</span></div>
+            <div class="ring-label">{{ t("overall_label") }}</div>
+          </div>
+        </div>
+        <div class="stat-sub muted">{{ t("overall_sub") }}</div>
+      </div>
+
+      {% for k, v in diagnosis.component_scores.items() %}
+        {% set cls = 'cpu' if k == 'CPU' else 'gpu' if k == 'GPU' else 'ram' if k == 'RAM' else 'storage' %}
+        <div class="stat-card stat-{{ cls }}">
+          <div class="stat-head">
+            <div class="stat-title">{{ k }}</div>
+            <div class="pill">{{ t("score") }}</div>
+          </div>
+          <div class="ring" style="--p: {{ v }};">
+            <div class="ring-content">
+              <div class="ring-value">{{ v }}<span class="ring-suffix">%</span></div>
+              <div class="ring-label">{{ t("component_health") }}</div>
+            </div>
+          </div>
+          <div class="stat-sub muted">
+            {% if k == "CPU" %}{{ t("impact_cpu") }}{% elif k == "GPU" %}{{ t("impact_gpu") }}{% elif k == "RAM" %}{{ t("impact_ram") }}{% else %}{{ t("impact_storage") }}{% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    </section>
+
+    <section class="hud-strip">
+      <div class="hud-item">
+        <div class="hud-value">{{ diagnosis.aprovechamiento.CPU }}%</div>
+        <div class="hud-label">{{ t("hud_cpu") }}</div>
+      </div>
+      <div class="hud-item">
+        <div class="hud-value">{{ diagnosis.aprovechamiento.GPU }}%</div>
+        <div class="hud-label">{{ t("hud_gpu") }}</div>
+      </div>
+      <div class="hud-item">
+        <div class="hud-value">{{ team.resolucion }}</div>
+        <div class="hud-label">{{ t("hud_res") }}</div>
+      </div>
+      <div class="hud-item">
+        <div class="hud-value">{{ team.hz }}</div>
+        <div class="hud-label">{{ t("hud_hz") }}</div>
+      </div>
+    </section>
+
+    {% if hw_scan %}
+      <section class="card dash-card">
+        <h2 class="section-title">{{ t("hw_detected") }}</h2>
+        <div class="kv">
+          {% if hw_scan.os %}<div><span class="k">{{ t("os_short") }}</span><span class="v">{{ hw_scan.os }}</span></div>{% endif %}
+          {% if hw_scan.cpu %}<div><span class="k">CPU</span><span class="v">{{ hw_scan.cpu }}</span></div>{% endif %}
+          {% if hw_scan.gpu %}<div><span class="k">GPU</span><span class="v">{{ hw_scan.gpu }}</span></div>{% endif %}
+          {% if hw_scan.ram_gb %}<div><span class="k">RAM</span><span class="v">{{ hw_scan.ram_gb }} GB</span></div>{% endif %}
+          {% if hw_scan.display and hw_scan.display.w and hw_scan.display.h %}
+            <div>
+              <span class="k">{{ t("monitor") }}</span>
+              <span class="v">{{ hw_scan.display.w }}×{{ hw_scan.display.h }}{% if hw_scan.display.hz %} @ {{ hw_scan.display.hz }} Hz{% endif %}</span>
+            </div>
+          {% endif %}
+          {% if hw_scan.storage_type %}<div><span class="k">{{ t("storage") }}</span><span class="v">{{ hw_scan.storage_type }}</span></div>{% endif %}
+        </div>
+        {% if hw_scan.disks %}
+          <div class="divider"></div>
+          <div class="label">{{ t("hw_disks") }}</div>
+          <ul class="list">
+            {% for d in hw_scan.disks %}
+              <li>
+                {{ d.model }}{% if d.gb %} · {{ d.gb }} GB{% endif %}{% if d.media %} · {{ d.media }}{% endif %}{% if d.bus %} · {{ d.bus }}{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        <div class="muted">{{ t("hw_psu_note") }}</div>
+      </section>
+    {% endif %}
+
+    <section class="grid-2">
+      <div class="card dash-card">
+        <div class="section-head">
+          <h2 class="section-title">{{ t("bottlenecks") }}</h2>
+          <a class="link" href="/registro">{{ t("edit_register") }}</a>
+        </div>
+        <ul class="list">
+          {% for b in diagnosis.bottlenecks %}
+            <li>{{ b }}</li>
+          {% endfor %}
+        </ul>
+        <div class="divider"></div>
+        <div class="label">{{ t("registered_team") }}</div>
+        <div class="kv">
+          <div><span class="k">CPU</span><span class="v">{{ team.cpu }}</span></div>
+          <div><span class="k">GPU</span><span class="v">{{ team.gpu }}</span></div>
+          <div><span class="k">RAM</span><span class="v">{{ team.ram }}</span></div>
+          <div><span class="k">{{ t("disk") }}</span><span class="v">{{ team.almacenamiento_tipo }} · {{ team.almacenamiento_capacidad }}</span></div>
+          <div><span class="k">PSU</span><span class="v">{{ team.psu }}</span></div>
+          <div><span class="k">{{ t("usage_short") }}</span><span class="v">{{ team.uso }}</span></div>
+        </div>
+      </div>
+
+      <div class="card dash-card">
+        <h2 class="section-title">{{ t("dictamen") }}</h2>
+        {% if diagnosis.issues %}
+          <div class="stack">
+            {% for issue in diagnosis.issues %}
+              <div class="issue">
+                <div class="issue-title">{{ issue.titulo }}</div>
+                <div class="muted">{{ issue.detalle }}</div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="muted">{{ t("no_critical") }}</div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card dash-card diag-advanced">
+      <h2 class="section-title">{{ t("recs_guides") }}</h2>
+      <div class="stack">
+        {% for rec in diagnosis.recommendations %}
+          <div class="rec">
+            <div class="rec-head">
+              <div class="rec-title">{{ rec.componente }}</div>
+              <div class="pill">{{ rec.dificultad }}</div>
+            </div>
+            <div class="muted">{{ rec.por_que }}</div>
+            <div class="grid-2">
+              <div>
+                <div class="label">{{ t("best_practices") }}</div>
+                <ul class="list">
+                  {% for bp in rec.buenas_practicas %}
+                    <li>{{ bp }}</li>
+                  {% endfor %}
+                </ul>
+              </div>
+              <div>
+                <div class="label">{{ t("warnings") }}</div>
+                <ul class="list">
+                  {% for a in rec.advertencias %}
+                    <li>{{ a }}</li>
+                  {% endfor %}
+                </ul>
+              </div>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="stack">
+        {% for g in guides %}
+          <div class="guide">
+            <div class="guide-title">{{ t("guide_prefix") }} {{ g.componente }}</div>
+            <ol class="list">
+              {% for step in g.steps[1:] %}
+                <li>{{ step.titulo }}{% if step.detalle %}: {{ step.detalle }}{% endif %}</li>
+              {% endfor %}
+            </ol>
+          </div>
+        {% endfor %}
+      </div>
+
+      <div class="actions">
+        <a class="button" href="/chat">{{ t("ask_chat") }}</a>
+        <a class="button button-secondary" href="/registro">{{ t("update_hw") }}</a>
+        <a class="button button-secondary" href="/export/equipos.csv?format=xls&download=1">{{ t("download_records") }}</a>
+      </div>
+    </section>
+  </div>
+{% endblock %}

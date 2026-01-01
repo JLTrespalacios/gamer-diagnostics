@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ t("brand") }}{% endblock %}
+{% block content %}
+  <header class="hero hero-single">
+    <div class="hero-left">
+      <h1>{{ t("home_h1") }}</h1>
+      <p class="muted">
+        {{ t("home_desc") }}
+      </p>
+    </div>
+    <div class="hero-right card">
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-title">{{ t("kpi_diagnosis_title") }}</div>
+          <div class="kpi-value">{{ t("kpi_diagnosis_value") }}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-title">{{ t("kpi_bottlenecks_title") }}</div>
+          <div class="kpi-value">{{ t("kpi_bottlenecks_value") }}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-title">{{ t("kpi_guides_title") }}</div>
+          <div class="kpi-value">{{ t("kpi_guides_value") }}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-title">{{ t("kpi_chat_title") }}</div>
+          <div class="kpi-value">{{ t("kpi_chat_value") }}</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section class="grid-2 home-grid">
+    <div class="card">
+      <h2 class="section-title">{{ t("home_problem_title") }}</h2>
+      <form class="form" method="post" action="/resultado">
+        <label class="field">
+          <span>{{ t("home_name") }}</span>
+          <input name="nombre" type="text" placeholder="{{ t('home_name_ph') }}" required />
+        </label>
+        <label class="field">
+          <span>{{ t("home_need") }}</span>
+          <textarea name="consulta" rows="5" placeholder="{{ t('home_problem_ph') }}" required></textarea>
+        </label>
+        <button class="button" type="submit">{{ t("home_send") }}</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2 class="section-title">{{ t("home_start_title") }}</h2>
+      <ol class="list">
+        <li>{{ t("home_start_1") }}</li>
+        <li>{{ t("home_start_2") }}</li>
+        <li>{{ t("home_start_3") }}</li>
+      </ol>
+      <br />
+      <a class="button" href="/registro">{{ t("home_go_register") }}</a>
+    </div>
+  </section>
+{% endblock %}

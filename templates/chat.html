@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% block title %}{{ t("chat_title") }} - {{ t("brand") }}{% endblock %}
+{% block content %}
+  <div class="chat-page">
+    <header class="header">
+      <div class="stepper">
+        <span class="step"><span class="step-dot"></span>{{ t("step_3_3") }}</span>
+        <span class="muted">{{ t("flow_reg_diag_chat") }}</span>
+      </div>
+      <h1>{{ t("chat_header") }}</h1>
+      <p class="muted">{{ t("chat_sub") }}</p>
+    </header>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="label">{{ t("context") }}</div>
+        {% if team %}
+          <div class="kv">
+            <div><span class="k">CPU</span><span class="v">{{ team.cpu }}</span></div>
+            <div><span class="k">GPU</span><span class="v">{{ team.gpu }}</span></div>
+            <div><span class="k">RAM</span><span class="v">{{ team.ram }}</span></div>
+            <div><span class="k">{{ t("disk") }}</span><span class="v">{{ team.almacenamiento_tipo }}</span></div>
+            <div><span class="k">{{ t("usage_short") }}</span><span class="v">{{ team.uso }}</span></div>
+          </div>
+          {% if diagnosis %}
+            <div class="label">{{ t("status") }}</div>
+            <div class="badge badge-{{ diagnosis.estado|lower }}">{{ diagnosis.estado }}</div>
+          {% endif %}
+          <a class="link" href="/registro">{{ t("update_hw") }}</a>
+        {% else %}
+          <div class="muted">{{ t("no_team") }}</div>
+          <a class="link" href="/registro">{{ t("register_hw") }}</a>
+        {% endif %}
+      </div>
+
+      <div class="card chat">
+        <div id="chatLog" class="chat-log"></div>
+        <div id="chatActions" class="actions chat-actions" hidden></div>
+        <form id="chatForm" class="chat-form">
+          <input id="chatInput" class="chat-input" placeholder="{{ t('chat_input_ph') }}" autocomplete="off" />
+          <button class="button" type="submit">{{ t("send") }}</button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <script id="i18nJson" type="application/json">{{ {
+    "chat_net_error": t("chat_net_error"),
+    "chat_no_reply": t("chat_no_reply")
+  }|tojson }}</script>
+  <script id="chatIntroJson" type="application/json">{{ chat_intro|tojson }}</script>
+  <script id="chatActionsJson" type="application/json">{{ (chat_actions or [])|tojson }}</script>
+  <script id="mcpBootstrapJson" type="application/json">{{ {"team": team, "diagnosis": diagnosis}|tojson }}</script>
+  <script>
+    const log = document.getElementById("chatLog");
+    const form = document.getElementById("chatForm");
+    const input = document.getElementById("chatInput");
+    const actionsEl = document.getElementById("chatActions");
+    const i18nEl = document.getElementById("i18nJson");
+    const i18n = i18nEl ? JSON.parse(i18nEl.textContent || "{}") : {};
+    const MCP_CHAT_URL = "/api/chat";
+
+    const actionsTrack = [];
+    let pageStartedAt = performance.now();
+
+    function addMsg(role, text) {
+      const row = document.createElement("div");
+      row.className = role === "user" ? "msg msg-user" : "msg msg-bot";
+      row.textContent = text;
+      log.appendChild(row);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function renderActions(actions) {
+      const list = Array.isArray(actions) ? actions : [];
+      actionsEl.innerHTML = "";
+      if (!list.length) {
+        actionsEl.hidden = true;
+        return;
+      }
+      for (const a of list) {
+        const id = a?.id;
+        const label = a?.label;
+        const type = a?.type || "postback";
+        if (!id || !label) continue;
+        if (type === "link" && a?.href) {
+          const link = document.createElement("a");
+          link.className = "button button-secondary";
+          link.href = a.href;
+          link.textContent = label;
+          actionsEl.appendChild(link);
+          continue;
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "button button-secondary";
+        btn.textContent = label;
+        btn.addEventListener("click", () => sendAction(id, label));
+        actionsEl.appendChild(btn);
+      }
+      actionsEl.hidden = !actionsEl.childElementCount;
+    }
+
+    function addBotMessages(payload) {
+      const parts = Array.isArray(payload?.answers) ? payload.answers : [];
+      if (parts.length) {
+        for (const p of parts) addMsg("bot", p);
+        renderActions(payload?.actions);
+        return;
+      }
+      const reply = payload?.reply || payload?.answer || i18n.chat_no_reply || "";
+      addMsg("bot", reply);
+      const actions = payload?.mcp?.actions || payload?.actions;
+      renderActions(actions);
+    }
+
+    function getBootstrap() {
+      const el = document.getElementById("mcpBootstrapJson");
+      if (!el) return {};
+      try {
+        return JSON.parse(el.textContent || "{}") || {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function buildContexts(userMessage) {
+      const boot = getBootstrap();
+      const team = boot?.team || null;
+      const diagnosis = boot?.diagnosis || null;
+
+      const diagnosisSummary = diagnosis
+        ? {
+            estado: diagnosis?.estado,
+            overall_score: diagnosis?.overall_score,
+            bottlenecks: Array.isArray(diagnosis?.bottlenecks) ? diagnosis.bottlenecks.slice(0, 4) : [],
+            recommendations: Array.isArray(diagnosis?.recommendations)
+              ? diagnosis.recommendations
+                  .slice(0, 4)
+                  .map((r) => `${r?.componente || ""}${r?.por_que ? ": " + r.por_que : ""}`.trim())
+                  .filter(Boolean)
+              : []
+          }
+        : {};
+
+      const userContext = {};
+      const pageContext = {
+        current_page: window.location.pathname,
+        lang: document?.documentElement?.lang || "",
+        time_on_page: Math.floor((performance.now() - pageStartedAt) / 1000),
+        actions: actionsTrack.slice(-30),
+        team,
+        diagnosis_summary: diagnosisSummary
+      };
+      const interactionContext = {
+        last_user_message: (userMessage || "").slice(0, 1200)
+      };
+      return { userContext, pageContext, interactionContext };
+    }
+
+    async function sendPayload(body, userVisibleText) {
+      if (userVisibleText) addMsg("user", userVisibleText);
+      renderActions([]);
+      try {
+        const userMessage = (body?.user_message || body?.message || "").trim();
+        const res = await fetch(MCP_CHAT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            message: userMessage,
+            action: body?.action || "",
+            context: {}
+          })
+        });
+        const data = await res.json();
+        addBotMessages(data);
+      } catch (err) {
+        addMsg("bot", i18n.chat_net_error || "");
+      }
+    }
+
+    function sendAction(actionId, label) {
+      if (!actionId) return;
+      sendPayload({ action: actionId, message: label || "" }, label || "");
+      input.focus();
+    }
+
+    const chatIntroEl = document.getElementById("chatIntroJson");
+    const chatIntro = chatIntroEl ? JSON.parse(chatIntroEl.textContent || '""') : "";
+    if (chatIntro) addMsg("bot", chatIntro);
+
+    const initialActionsEl = document.getElementById("chatActionsJson");
+    const initialActions = initialActionsEl ? JSON.parse(initialActionsEl.textContent || "[]") : [];
+    renderActions(initialActions);
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = (input.value || "").trim();
+      if (!text) return;
+      actionsTrack.push("submit_message");
+      input.value = "";
+      await sendPayload({ message: text }, text);
+    });
+
+    window.addEventListener("scroll", () => {
+      actionsTrack.push("scroll");
+    }, { passive: true });
+  </script>
+{% endblock %}

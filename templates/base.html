@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="{{ lang }}" data-ui="{{ ui }}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#06060c" />
+    <title>{% block title %}{{ t("brand") }}{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    <div class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="/">{{ t("brand") }}</a>
+        <div class="topbar-actions">
+          <nav class="nav">
+            <a class="nav-link{% if request.path.startswith('/registro') %} is-active{% endif %}" href="/registro">{{ t("nav_register") }}</a>
+            <a class="nav-link{% if request.path.startswith('/diagnostico') %} is-active{% endif %}" href="/diagnostico">{{ t("nav_diagnosis") }}</a>
+            <a class="nav-link{% if request.path.startswith('/chat') %} is-active{% endif %}" href="/chat">{{ t("nav_chat") }}</a>
+          </nav>
+          <div class="theme-switch">
+            <select id="langSelect" class="theme-select" aria-label="{{ t('language_label') }}">
+              <option value="es" {% if lang == "es" %}selected{% endif %}>{{ t("language_es") }}</option>
+              <option value="en" {% if lang == "en" %}selected{% endif %}>{{ t("language_en") }}</option>
+            </select>
+          </div>
+          <div class="theme-switch">
+            <select id="themeSelect" class="theme-select" aria-label="{{ t('theme_label') }}">
+              <option value="minimal" {% if ui == "minimal" %}selected{% endif %}>Minimal</option>
+              <option value="hybrid" {% if ui == "hybrid" %}selected{% endif %}>Hybrid</option>
+              <option value="dark" {% if ui == "dark" %}selected{% endif %}>Dark</option>
+              <option value="neon" {% if ui == "neon" %}selected{% endif %}>Neon</option>
+              <option value="3d" {% if ui == "3d" %}selected{% endif %}>3D</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <main class="container">
+      <div class="page">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="site-footer-inner">© 2025 Leonardo Trespalacios · Building scalable software &amp; digital solutions</div>
+    </footer>
+    <script>
+      (() => {
+        const langSelect = document.getElementById("langSelect");
+        if (langSelect) {
+          langSelect.addEventListener("change", () => {
+            window.location.href = `/set-lang/${encodeURIComponent(langSelect.value)}`;
+          });
+        }
+        const select = document.getElementById("themeSelect");
+        if (!select) return;
+        select.addEventListener("change", () => {
+          window.location.href = `/set-ui/${encodeURIComponent(select.value)}`;
+        });
+      })();
+    </script>
+  </body>
+</html>

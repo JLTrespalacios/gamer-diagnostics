@@ -1,0 +1,352 @@
+{% extends "base.html" %}
+{% block title %}{{ t("reg_title") }} - {{ t("brand") }}{% endblock %}
+{% block content %}
+  <header class="header">
+    <div class="stepper">
+      <span class="step"><span class="step-dot"></span>{{ t("step_1_3") }}</span>
+      <span class="muted">{{ t("flow_reg_diag_chat") }}</span>
+    </div>
+    <h1>{{ t("reg_title") }}</h1>
+    <p class="muted">{{ t("reg_sub") }}</p>
+  </header>
+
+  <section class="card">
+    <form class="form" method="post" action="/registro" id="registroForm">
+      <div class="grid-2">
+        <div>
+          <label class="field">
+            <span>{{ t("os_label") }}</span>
+            <select name="so" data-other="so_otro" required>
+              {% for opt in options.so %}
+                <option value="{{ opt }}" {% if team and team.so == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="so_otro" placeholder="{{ t('os_ph') }}" />
+        </div>
+
+        <div>
+          <label class="field">
+            <span>{{ t("usage_label") }}</span>
+            <select name="uso" data-other="uso_otro" required>
+              {% for opt in options.uso %}
+                <option value="{{ opt }}" {% if team and team.uso == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="uso_otro" placeholder="{{ t('usage_ph') }}" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field">
+            <span>{{ t("cpu_label") }}</span>
+            <select name="cpu" data-other="cpu_otro" required>
+              {% for opt in options.cpu %}
+                <option value="{{ opt }}" {% if team and team.cpu == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="cpu_otro" placeholder="{{ t('cpu_ph') }}" />
+        </div>
+
+        <div>
+          <label class="field">
+            <span>{{ t("gpu_label") }}</span>
+            <select name="gpu" data-other="gpu_otro" required>
+              {% for opt in options.gpu %}
+                <option value="{{ opt }}" {% if team and team.gpu == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="gpu_otro" placeholder="{{ t('gpu_ph') }}" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field">
+            <span>{{ t("ram_label") }}</span>
+            <select name="ram" data-other="ram_otro" required>
+              {% for opt in options.ram %}
+                <option value="{{ opt }}" {% if team and team.ram == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="ram_otro" placeholder="{{ t('ram_ph') }}" />
+        </div>
+
+        <div>
+          <label class="field">
+            <span>{{ t("psu_label") }}</span>
+            <select name="psu" data-other="psu_otro" required>
+              {% for opt in options.psu %}
+                <option value="{{ opt }}" {% if team and team.psu == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="psu_otro" placeholder="{{ t('psu_ph') }}" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field">
+            <span>{{ t("storage_type_label") }}</span>
+            <select name="almacenamiento_tipo" data-other="almacenamiento_tipo_otro" required>
+              {% for opt in options.almacenamiento_tipo %}
+                <option value="{{ opt }}" {% if team and team.almacenamiento_tipo == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="almacenamiento_tipo_otro" placeholder="{{ t('storage_type_ph') }}" />
+        </div>
+
+        <div>
+          <label class="field">
+            <span>{{ t("storage_capacity_label") }}</span>
+            <select name="almacenamiento_capacidad" data-other="almacenamiento_capacidad_otro" required>
+              {% for opt in options.almacenamiento_capacidad %}
+                <option value="{{ opt }}" {% if team and team.almacenamiento_capacidad == opt %}selected{% endif %}>
+                  {{ opt }}
+                </option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="almacenamiento_capacidad_otro" placeholder="{{ t('storage_capacity_ph') }}" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field">
+            <span>{{ t("resolution_label") }}</span>
+            <select name="resolucion" data-other="resolucion_otro" required>
+              {% for opt in options.resolucion %}
+                <option value="{{ opt }}" {% if team and team.resolucion == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="resolucion_otro" placeholder="{{ t('resolution_ph') }}" />
+        </div>
+
+        <div>
+          <label class="field">
+            <span>{{ t("hz_label") }}</span>
+            <select name="hz" data-other="hz_otro" required>
+              {% for opt in options.hz %}
+                <option value="{{ opt }}" {% if team and team.hz == opt %}selected{% endif %}>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <input class="other" name="hz_otro" placeholder="{{ t('hz_ph') }}" />
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="button button-secondary" type="button" id="hwScanBtn">{{ t("detect_hw") }}</button>
+        <button class="button" type="submit">{{ t("generate_diagnosis") }}</button>
+        <a class="button button-secondary" href="/chat">{{ t("go_chat") }}</a>
+        <a class="button button-secondary" href="/export/equipos.csv?format=xls&download=1">{{ t("download_records") }}</a>
+        <span id="hwScanStatus" class="muted"></span>
+      </div>
+    </form>
+  </section>
+
+  <div id="scanModalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="scanModalTitle">
+      <div class="modal-head">
+        <h2 id="scanModalTitle" class="modal-title"></h2>
+        <button id="scanModalClose" type="button" class="modal-close" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="scanModalBody" class="modal-text"></div>
+      </div>
+      <div class="modal-actions">
+        <button id="scanModalCancel" type="button" class="button button-secondary"></button>
+        <button id="scanModalAccept" type="button" class="button"></button>
+      </div>
+    </div>
+  </div>
+
+  <script id="i18nJson" type="application/json">{{ {
+    "scan_authorize": t("scan_authorize"),
+    "scan_modal_title": t("scan_modal_title"),
+    "scan_modal_body": t("scan_modal_body"),
+    "scan_modal_accept": t("scan_modal_accept"),
+    "scan_modal_cancel": t("scan_modal_cancel"),
+    "scan_auth_failed": t("scan_auth_failed"),
+    "scan_scanning": t("scan_scanning"),
+    "scan_failed": t("scan_failed"),
+    "scan_generating": t("scan_generating"),
+    "net_error_retry": t("net_error_retry")
+  }|tojson }}</script>
+  <script id="hwScanNonceJson" type="application/json">{{ (hw_scan_nonce or "")|tojson }}</script>
+  <script>
+    const form = document.getElementById("registroForm");
+    const i18nEl = document.getElementById("i18nJson");
+    const i18n = i18nEl ? JSON.parse(i18nEl.textContent || "{}") : {};
+    const selects = form.querySelectorAll("select[data-other]");
+    function syncOther(selectEl) {
+      const otherName = selectEl.getAttribute("data-other");
+      const otherInput = form.querySelector(`input[name="${otherName}"]`);
+      if (!otherInput) return;
+      const show = (selectEl.value || "").toLowerCase() === "otro";
+      otherInput.style.display = show ? "block" : "none";
+      otherInput.required = show;
+      if (!show) otherInput.value = "";
+    }
+    selects.forEach((s) => {
+      syncOther(s);
+      s.addEventListener("change", () => syncOther(s));
+    });
+
+    const scanBtn = document.getElementById("hwScanBtn");
+    const scanStatus = document.getElementById("hwScanStatus");
+    const nonceEl = document.getElementById("hwScanNonceJson");
+    const scanNonce = nonceEl ? JSON.parse(nonceEl.textContent || '""') : "";
+
+    const modalBackdrop = document.getElementById("scanModalBackdrop");
+    const modalTitle = document.getElementById("scanModalTitle");
+    const modalBody = document.getElementById("scanModalBody");
+    const modalAccept = document.getElementById("scanModalAccept");
+    const modalCancel = document.getElementById("scanModalCancel");
+    const modalClose = document.getElementById("scanModalClose");
+
+    function openScanModal() {
+      if (!modalBackdrop || !modalTitle || !modalBody || !modalAccept || !modalCancel || !modalClose) {
+        return Promise.resolve(confirm(i18n.scan_authorize || "¿Autorizas?"));
+      }
+      return new Promise((resolve) => {
+        modalTitle.textContent = i18n.scan_modal_title || "Autorización";
+        modalClose.setAttribute("aria-label", i18n.scan_modal_cancel || "Cerrar");
+        modalAccept.textContent = i18n.scan_modal_accept || "Autorizar y continuar";
+        modalCancel.textContent = i18n.scan_modal_cancel || "Cancelar";
+
+        const text = String(i18n.scan_modal_body || i18n.scan_authorize || "").trim();
+        modalBody.innerHTML = "";
+        const parts = text.split(/\n\s*\n/g).map((p) => p.trim()).filter(Boolean);
+        for (const p of parts) {
+          const el = document.createElement("p");
+          el.textContent = p;
+          modalBody.appendChild(el);
+        }
+
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        modalBackdrop.hidden = false;
+
+        const cleanup = (result) => {
+          modalBackdrop.hidden = true;
+          document.body.style.overflow = prevOverflow;
+          document.removeEventListener("keydown", onKeyDown);
+          modalBackdrop.removeEventListener("click", onBackdropClick);
+          modalAccept.removeEventListener("click", onAccept);
+          modalCancel.removeEventListener("click", onCancel);
+          modalClose.removeEventListener("click", onCancel);
+          resolve(result);
+        };
+
+        const onAccept = () => cleanup(true);
+        const onCancel = () => cleanup(false);
+        const onBackdropClick = (e) => {
+          if (e.target === modalBackdrop) cleanup(false);
+        };
+        const onKeyDown = (e) => {
+          if (e.key === "Escape") cleanup(false);
+        };
+
+        modalAccept.addEventListener("click", onAccept);
+        modalCancel.addEventListener("click", onCancel);
+        modalClose.addEventListener("click", onCancel);
+        modalBackdrop.addEventListener("click", onBackdropClick);
+        document.addEventListener("keydown", onKeyDown);
+        setTimeout(() => modalAccept.focus(), 0);
+      });
+    }
+
+    function setField(name, value) {
+      const el = form.querySelector(`[name="${name}"]`);
+      if (!el) return;
+      el.value = value || "";
+    }
+
+    function setSelectValue(selectName, value) {
+      const el = form.querySelector(`select[name="${selectName}"]`);
+      if (!el) return false;
+      const v = value || "";
+      const options = Array.from(el.options || []).map((o) => o.value);
+      if (options.includes(v)) {
+        el.value = v;
+        syncOther(el);
+        return true;
+      }
+      return false;
+    }
+
+    function setSelectWithOther(selectName, value, otherName, otherValue) {
+      const ok = setSelectValue(selectName, value);
+      if (ok) {
+        if ((value || "").toLowerCase() !== "otro") setField(otherName, "");
+        return;
+      }
+      setSelectValue(selectName, "Otro");
+      setField(otherName, otherValue || value || "");
+      const el = form.querySelector(`select[name="${selectName}"]`);
+      if (el) syncOther(el);
+    }
+
+    async function scanHardware() {
+      if (!scanNonce) {
+        scanStatus.textContent = i18n.scan_auth_failed || "No se pudo autorizar la revisión.";
+        return;
+      }
+      const ok = await openScanModal();
+      if (!ok) return;
+      scanBtn.disabled = true;
+      scanStatus.textContent = i18n.scan_scanning || "Revisando hardware…";
+      try {
+        const usoSel = form.querySelector('select[name="uso"]');
+        const usoValue = (usoSel && usoSel.value) ? usoSel.value : "Mixto";
+        const res = await fetch("/api/hardware/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nonce: scanNonce, apply: true, uso: usoValue, psu: "Otro" })
+        });
+        const data = await res.json();
+        if (!data?.ok) {
+          scanStatus.textContent = data?.error || i18n.scan_failed || "No se pudo detectar el hardware.";
+          scanBtn.disabled = false;
+          return;
+        }
+        const d = data.detected || {};
+        setSelectWithOther("so", d.so, "so_otro", d.so_otro);
+        setSelectWithOther("cpu", d.cpu, "cpu_otro", d.cpu_otro);
+        setSelectWithOther("gpu", d.gpu, "gpu_otro", d.gpu_otro);
+        setSelectWithOther("ram", d.ram, "ram_otro", d.ram_otro);
+        setSelectWithOther("almacenamiento_tipo", d.almacenamiento_tipo, "almacenamiento_tipo_otro", d.almacenamiento_tipo_otro);
+        setSelectWithOther(
+          "almacenamiento_capacidad",
+          d.almacenamiento_capacidad,
+          "almacenamiento_capacidad_otro",
+          d.almacenamiento_capacidad_otro
+        );
+        setSelectWithOther("resolucion", d.resolucion, "resolucion_otro", d.resolucion_otro);
+        setSelectWithOther("hz", d.hz, "hz_otro", d.hz_otro);
+        setSelectValue("psu", "Otro");
+        scanStatus.textContent = i18n.scan_generating || "Listo. Generando diagnóstico…";
+        if (data?.redirect_url) {
+          window.location.href = data.redirect_url;
+          return;
+        }
+        form.submit();
+      } catch (e) {
+        scanStatus.textContent = i18n.net_error_retry || "Error de red. Intenta nuevamente.";
+        scanBtn.disabled = false;
+      }
+    }
+
+    if (scanBtn) scanBtn.addEventListener("click", scanHardware);
+  </script>
+{% endblock %}

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es" data-ui="hybrid">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#06060c" />
+    <title>Gamer Support</title>
+    <link rel="stylesheet" href="static/styles.css" />
+  </head>
+  <body>
+    <div class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="#">Gamer Support</a>
+        <div class="topbar-actions">
+          <nav class="nav">
+            <a class="nav-link is-active" href="#">Inicio</a>
+            <a class="nav-link" href="#demo">Demo</a>
+            <a class="nav-link" href="#deploy">Deploy</a>
+          </nav>
+          <div class="theme-switch">
+            <select id="themeSelect" class="theme-select" aria-label="Tema">
+              <option value="minimal">Minimal</option>
+              <option value="hybrid" selected>Hybrid</option>
+              <option value="dark">Dark</option>
+              <option value="neon">Neon</option>
+              <option value="3d">3D</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <main class="container">
+      <div class="page">
+        <header class="header">
+          <h1>Técnico gamer virtual</h1>
+          <p class="muted">
+            Esta es una portada estática lista para Netlify. La versión completa (registro/diagnóstico/chat) requiere un backend
+            en Flask + un servicio MCP.
+          </p>
+        </header>
+
+        <section class="grid-2">
+          <div class="card">
+            <h2 class="section-title">Qué incluye</h2>
+            <ul class="list">
+              <li>Estilos y UI listos (static/styles.css)</li>
+              <li>Landing page para publicar en Netlify</li>
+              <li>Guía rápida para conectar el backend después</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h2 class="section-title">Acciones</h2>
+            <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
+              <a class="button" href="#deploy">Publicar en Netlify</a>
+              <a class="button button-secondary" href="#demo">Ver demo</a>
+            </div>
+            <p class="muted" style="margin-top:10px">
+              Si querés que funcione el registro/diagnóstico/chat en Netlify, hay que separar frontend (estático) y backend (API)
+              en otro hosting.
+            </p>
+          </div>
+        </section>
+
+        <section id="demo" class="card" style="margin-top:16px">
+          <h2 class="section-title">Demo (estática)</h2>
+          <p class="muted">
+            En Netlify no se pueden ejecutar rutas de Flask directamente. Por eso esta demo muestra solo la UI. Para la app completa,
+            el backend debe estar desplegado en un servidor aparte.
+          </p>
+          <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
+            <a class="button button-secondary" href="https://github.com/" target="_blank" rel="noreferrer">Repositorio</a>
+            <a class="button" href="#deploy">Configurar deploy</a>
+          </div>
+        </section>
+
+        <section id="deploy" class="card" style="margin-top:16px">
+          <h2 class="section-title">Deploy en Netlify</h2>
+          <ol class="list">
+            <li>En Netlify, crea un nuevo sitio desde tu repo.</li>
+            <li>En “Publish directory”, selecciona: <strong>gamer-support</strong>.</li>
+            <li>No uses “Build command” (déjalo vacío) para este deploy estático.</li>
+            <li>Publica: Netlify va a servir este archivo como <strong>/index.html</strong>.</li>
+          </ol>
+          <p class="muted" style="margin-top:10px">
+            Luego podemos migrar las pantallas de /registro, /diagnostico y /chat a un frontend estático que consuma un backend (API)
+            desplegado en Render/Fly.io/VPS.
+          </p>
+        </section>
+
+        <footer class="site-footer">
+          <div class="site-footer-inner">
+            © 2025 Leonardo Trespalacios · Building scalable software &amp; digital solutions
+          </div>
+        </footer>
+      </div>
+    </main>
+
+    <script>
+      (() => {
+        const select = document.getElementById("themeSelect");
+        if (!select) return;
+        select.addEventListener("change", () => {
+          document.documentElement.setAttribute("data-ui", select.value);
+        });
+      })();
+    </script>
+  </body>
+</html>

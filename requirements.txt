@@ -1,0 +1,4 @@
+Flask>=2.3
+openai>=1.0.0
+fastapi>=0.110
+uvicorn>=0.27

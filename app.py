@@ -1,0 +1,2400 @@
+import os
+import csv
+import html
+import io
+import json
+import re
+import secrets
+import sqlite3
+import subprocess
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from flask import Flask, jsonify, make_response, redirect, render_template, request, session, url_for
+
+app = Flask(
+    __name__,
+    root_path=os.path.dirname(__file__),
+    template_folder="templates",
+    static_folder="static",
+)
+app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-secret-key")
+
+
+def _normalize_ui_style(style: Optional[str]) -> str:
+    allowed = {"minimal", "neon", "3d", "hybrid", "dark"}
+    normalized = (style or "").strip().lower()
+    if normalized == "hibrido":
+        normalized = "hybrid"
+    if normalized not in allowed:
+        return "neon"
+    return normalized
+
+
+def _normalize_lang(lang: Optional[str]) -> str:
+    normalized = (lang or "").strip().lower()
+    if normalized.startswith("en"):
+        return "en"
+    if normalized.startswith("es"):
+        return "es"
+    if normalized in ["ing", "ingles", "english"]:
+        return "en"
+    if normalized in ["esp", "espanol", "español", "spanish"]:
+        return "es"
+    return "es"
+
+
+def _current_lang() -> str:
+    return _normalize_lang(request.cookies.get("lang"))
+
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    "es": {
+        "brand": "Gamer Support",
+        "nav_register": "Registrar equipo",
+        "nav_diagnosis": "Diagnóstico",
+        "nav_chat": "Chat",
+        "theme_label": "Tema",
+        "language_label": "Idioma",
+        "language_es": "Español",
+        "language_en": "English",
+        "step_1_3": "Paso 1/3",
+        "step_2_3": "Paso 2/3",
+        "step_3_3": "Paso 3/3",
+        "flow_reg_diag_chat": "Registro → Diagnóstico → Chat",
+        "home_h1": "Técnico gamer virtual",
+        "home_desc": "Registra tu hardware, obtén un diagnóstico técnico con gráficas y recibe guías de mejora paso a paso.",
+        "kpi_diagnosis_title": "Diagnóstico",
+        "kpi_diagnosis_value": "Rendimiento + estabilidad",
+        "kpi_bottlenecks_title": "Cuellos de botella",
+        "kpi_bottlenecks_value": "CPU/GPU/RAM/SSD",
+        "kpi_guides_title": "Guías",
+        "kpi_guides_value": "Pasos + advertencias",
+        "kpi_chat_title": "Chat",
+        "kpi_chat_value": "Contexto del equipo",
+        "home_problem_title": "Define tu problema con tu equipo gamer",
+        "home_name": "Tu nombre",
+        "home_need": "¿Qué necesitas?",
+        "home_name_ph": "Ej: Alex",
+        "home_problem_ph": "Ej: tirones, reinicios, temperaturas altas...",
+        "home_send": "Enviar",
+        "home_start_title": "Empezar en 2 minutos",
+        "home_start_1": "Registra CPU/GPU/RAM/SSD, fuente y monitor.",
+        "home_start_2": "Revisa estado general, fallos y cuellos de botella.",
+        "home_start_3": "Aplica recomendaciones y sigue guías paso a paso.",
+        "home_go_register": "Ir al registro",
+        "result_title": "Resultado",
+        "result_sub": "Recibimos tu solicitud.",
+        "result_name": "Nombre",
+        "result_game": "Juego",
+        "result_detail": "Detalle",
+        "back": "Volver",
+        "register_team": "Registrar equipo",
+        "reg_title": "Registro del equipo",
+        "reg_sub": "Selecciona valores estándar o usa “Otro” para ingresar tu configuración.",
+        "os_label": "Sistema operativo",
+        "os_ph": "Especifica el sistema operativo",
+        "usage_label": "Uso principal",
+        "usage_ph": "Especifica el uso",
+        "cpu_label": "Procesador (CPU)",
+        "cpu_ph": "Modelo de CPU (Otro)",
+        "gpu_label": "Tarjeta gráfica (GPU)",
+        "gpu_ph": "Modelo de GPU (Otro)",
+        "ram_label": "Memoria RAM",
+        "ram_ph": "Cantidad de RAM (Otro)",
+        "psu_label": "Fuente de poder",
+        "psu_ph": "Modelo/potencia de PSU (Otro)",
+        "storage_type_label": "Almacenamiento (tipo)",
+        "storage_type_ph": "Tipo de almacenamiento (Otro)",
+        "storage_capacity_label": "Almacenamiento (capacidad)",
+        "storage_capacity_ph": "Capacidad (Otro)",
+        "resolution_label": "Resolución del monitor",
+        "resolution_ph": "Resolución (Otro)",
+        "hz_label": "Frecuencia (Hz)",
+        "hz_ph": "Frecuencia (Otro)",
+        "detect_hw": "Detectar hardware automáticamente",
+        "generate_diagnosis": "Generar diagnóstico",
+        "go_chat": "Ir al chat",
+        "download_records": "Descargar registros (Excel)",
+        "scan_authorize": "Para autocompletar el registro, puedo revisar el hardware desde esta PC (CPU/GPU/RAM/disco/monitor).\n\n¿Deseas autorizar el análisis local?",
+        "scan_modal_title": "Autorización de análisis local",
+        "scan_modal_body": "Para autocompletar el registro, Gamer Support puede leer información de hardware desde este equipo (CPU, GPU, RAM, almacenamiento y monitor). El análisis se ejecuta localmente en esta PC.\n\n¿Deseas continuar?",
+        "scan_modal_accept": "Autorizar y continuar",
+        "scan_modal_cancel": "Cancelar",
+        "scan_auth_failed": "No se pudo autorizar la revisión.",
+        "scan_scanning": "Revisando hardware…",
+        "scan_failed": "No se pudo detectar el hardware.",
+        "scan_generating": "Listo. Generando diagnóstico…",
+        "net_error_retry": "Error de red. Intenta nuevamente.",
+        "diag_title": "Diagnóstico",
+        "diag_header": "Panel de diagnóstico",
+        "diag_sub": "Lectura rápida de estado, balance y recomendaciones para tu uso.",
+        "overall_title": "Estado general",
+        "overall_label": "Aprovechamiento global",
+        "overall_sub": "Rendimiento estimado y estabilidad para tu uso.",
+        "score": "Puntaje",
+        "component_health": "Salud del componente",
+        "impact_cpu": "Impacta mínimos de FPS y multitarea.",
+        "impact_gpu": "Impacta FPS, resolución y calidad.",
+        "impact_ram": "Impacta stutter, cargas y estabilidad.",
+        "impact_storage": "Impacta cargas y respuesta del sistema.",
+        "hud_cpu": "Aprovechamiento CPU",
+        "hud_gpu": "Aprovechamiento GPU",
+        "hud_res": "Resolución objetivo",
+        "hud_hz": "Tasa de refresco",
+        "hw_detected": "Hardware detectado (automático)",
+        "hw_disks": "Discos (detectados)",
+        "hw_psu_note": "La fuente (PSU) no se puede detectar automáticamente.",
+        "os_short": "SO",
+        "monitor": "Monitor",
+        "storage": "Almacenamiento",
+        "disk": "Disco",
+        "usage_short": "Uso",
+        "bottlenecks": "Cuellos de botella",
+        "edit_register": "Editar registro",
+        "registered_team": "Equipo registrado",
+        "dictamen": "Dictamen técnico",
+        "no_critical": "No se detectan fallos críticos con la información ingresada.",
+        "recs_guides": "Recomendaciones y guías",
+        "best_practices": "Buenas prácticas",
+        "warnings": "Advertencias",
+        "guide_prefix": "Guía:",
+        "ask_chat": "Preguntar en el chat",
+        "update_hw": "Actualizar hardware",
+        "chat_title": "Chat",
+        "chat_header": "Chat de soporte",
+        "chat_sub": "Haz preguntas técnicas y te respondo con contexto del equipo registrado.",
+        "context": "Contexto",
+        "status": "Estado",
+        "no_team": "No hay un equipo registrado todavía.",
+        "register_hw": "Registrar hardware",
+        "send": "Enviar",
+        "chat_input_ph": "Ej: ¿Qué mejora me conviene primero?",
+        "chat_net_error": "Error de red. Intenta nuevamente.",
+        "chat_no_reply": "No pude responder en este momento.",
+        "action_view_hw": "Ver mi hardware",
+        "action_register_hw": "Registrar hardware",
+        "action_symptom_fps": "Bajones de FPS / tirones",
+        "action_symptom_temps": "Temperaturas altas",
+        "action_symptom_stability": "Reinicios / crasheos",
+        "action_symptom_network": "Ping / red",
+        "action_symptom_drivers": "Drivers",
+        "action_upgrade_priorities": "¿Qué upgrade conviene primero?",
+        "action_reset_chat": "Reiniciar chat",
+        "action_review_drivers": "Revisar drivers",
+        "action_review_temps": "Revisar temperaturas",
+        "action_also_stutter": "También tengo stutter/FPS",
+        "action_also_restart": "También se apaga/reinicia",
+        "action_msg_show_context": "contexto",
+        "action_msg_upgrade_priorities": "qué upgrade me conviene primero",
+        "action_msg_symptom_fps": "tengo bajones de fps",
+        "action_msg_symptom_temps": "tengo temperaturas altas",
+        "action_msg_symptom_network": "tengo ping alto",
+        "action_msg_symptom_stability": "se reinicia o crashea jugando",
+        "action_msg_symptom_drivers": "problemas de drivers",
+        "action_msg_help": "ayuda",
+        "action_msg_reset": "reiniciar chat",
+        "summary_no_diagnosis": "Sin diagnóstico.",
+        "summary_state": "Estado: {estado} · {overall}%.",
+        "summary_bottlenecks": "Cuellos: {items}",
+        "summary_alerts": "Alertas: {items}",
+        "summary_priority": "Prioridad: {items}",
+        "unspecified": "No especificado",
+        "intro_who": "el ingeniero Leonardo Trespalacios",
+        "intro_hi": "Hola, soy {who}. ¿En qué te puedo ayudar?",
+        "intro_mode": "Modo: {mode}.",
+        "mode_expert": "IA experto",
+        "mode_local": "Asistente local",
+        "intro_prompt_1": "¿Qué problema necesitas resolver? (FPS, temperatura, reinicios, red, drivers, upgrade)",
+        "intro_prompt_2": "Indica: juego/app, qué pasa y desde cuándo (si no sabes datos exactos, no pasa nada).",
+        "intro_prompt_2_short": "Indica qué pasa y desde cuándo (si no sabes datos exactos, no pasa nada).",
+        "intro_state": "Estado actual: {estado} · {overall}%.",
+        "profile_name": "Nombre",
+        "profile_game": "Juego",
+        "profile_objective": "Objetivo",
+
+        "export_title": "Gamer Support · Reporte de equipos y diagnóstico",
+        "export_generated": "Generado: {generated_at}",
+        "export_total": "Total registros: {total}",
+        "export_avg": "Promedio overall: {avg}%",
+        "export_state": "Estado",
+        "export_count": "Cantidad",
+        "export_date": "Fecha",
+        "export_os": "SO",
+        "export_disk": "Disco",
+        "export_capacity": "Capacidad",
+        "export_resolution": "Resolución",
+        "export_usage": "Uso",
+        "export_source": "Origen",
+        "export_overall": "Overall %",
+        "export_cpu": "CPU %",
+        "export_gpu": "GPU %",
+        "export_ram": "RAM %",
+        "export_storage": "Disco %",
+        "export_bottlenecks": "Cuellos de botella",
+        "export_alerts": "Alertas",
+        "export_recs": "Recomendaciones",
+    },
+    "en": {
+        "brand": "Gamer Support",
+        "nav_register": "Register PC",
+        "nav_diagnosis": "Diagnosis",
+        "nav_chat": "Chat",
+        "theme_label": "Theme",
+        "language_label": "Language",
+        "language_es": "Español",
+        "language_en": "English",
+        "step_1_3": "Step 1/3",
+        "step_2_3": "Step 2/3",
+        "step_3_3": "Step 3/3",
+        "flow_reg_diag_chat": "Register → Diagnosis → Chat",
+        "home_h1": "Virtual gaming technician",
+        "home_desc": "Register your hardware, get a technical diagnosis with charts, and follow step-by-step improvement guides.",
+        "kpi_diagnosis_title": "Diagnosis",
+        "kpi_diagnosis_value": "Performance + stability",
+        "kpi_bottlenecks_title": "Bottlenecks",
+        "kpi_bottlenecks_value": "CPU/GPU/RAM/SSD",
+        "kpi_guides_title": "Guides",
+        "kpi_guides_value": "Steps + warnings",
+        "kpi_chat_title": "Chat",
+        "kpi_chat_value": "PC context",
+        "home_problem_title": "Describe your gaming PC issue",
+        "home_name": "Your name",
+        "home_need": "What do you need?",
+        "home_name_ph": "e.g. Alex",
+        "home_problem_ph": "e.g. stutters, restarts, high temperatures...",
+        "home_send": "Send",
+        "home_start_title": "Start in 2 minutes",
+        "home_start_1": "Register CPU/GPU/RAM/SSD, PSU and monitor.",
+        "home_start_2": "Review overall status, issues and bottlenecks.",
+        "home_start_3": "Apply recommendations and follow step-by-step guides.",
+        "home_go_register": "Go to register",
+        "result_title": "Result",
+        "result_sub": "We received your request.",
+        "result_name": "Name",
+        "result_game": "Game",
+        "result_detail": "Details",
+        "back": "Back",
+        "register_team": "Register PC",
+        "reg_title": "PC registration",
+        "reg_sub": "Pick standard values or use “Other” to enter your exact configuration.",
+        "os_label": "Operating system",
+        "os_ph": "Specify the operating system",
+        "usage_label": "Primary use",
+        "usage_ph": "Specify the use",
+        "cpu_label": "Processor (CPU)",
+        "cpu_ph": "CPU model (Other)",
+        "gpu_label": "Graphics card (GPU)",
+        "gpu_ph": "GPU model (Other)",
+        "ram_label": "Memory (RAM)",
+        "ram_ph": "RAM amount (Other)",
+        "psu_label": "Power supply (PSU)",
+        "psu_ph": "PSU model/wattage (Other)",
+        "storage_type_label": "Storage (type)",
+        "storage_type_ph": "Storage type (Other)",
+        "storage_capacity_label": "Storage (capacity)",
+        "storage_capacity_ph": "Capacity (Other)",
+        "resolution_label": "Monitor resolution",
+        "resolution_ph": "Resolution (Other)",
+        "hz_label": "Refresh rate (Hz)",
+        "hz_ph": "Refresh rate (Other)",
+        "detect_hw": "Auto-detect hardware",
+        "generate_diagnosis": "Generate diagnosis",
+        "go_chat": "Go to chat",
+        "download_records": "Download records (Excel)",
+        "scan_authorize": "To auto-fill the form, I can scan hardware from this PC (CPU/GPU/RAM/storage/monitor).\n\nDo you allow this local scan?",
+        "scan_modal_title": "Local scan authorization",
+        "scan_modal_body": "To auto-fill the form, Gamer Support can read hardware information from this computer (CPU, GPU, RAM, storage, and monitor). The scan runs locally on this PC.\n\nDo you want to continue?",
+        "scan_modal_accept": "Authorize and continue",
+        "scan_modal_cancel": "Cancel",
+        "scan_auth_failed": "Authorization failed.",
+        "scan_scanning": "Scanning hardware…",
+        "scan_failed": "Hardware detection failed.",
+        "scan_generating": "Done. Generating diagnosis…",
+        "net_error_retry": "Network error. Please try again.",
+        "diag_title": "Diagnosis",
+        "diag_header": "Diagnosis dashboard",
+        "diag_sub": "Quick view of status, balance, and recommendations for your use.",
+        "overall_title": "Overall status",
+        "overall_label": "Overall utilization",
+        "overall_sub": "Estimated performance and stability for your use.",
+        "score": "Score",
+        "component_health": "Component health",
+        "impact_cpu": "Affects FPS lows and multitasking.",
+        "impact_gpu": "Affects FPS, resolution, and quality.",
+        "impact_ram": "Affects stutter, loading, and stability.",
+        "impact_storage": "Affects load times and responsiveness.",
+        "hud_cpu": "CPU utilization",
+        "hud_gpu": "GPU utilization",
+        "hud_res": "Target resolution",
+        "hud_hz": "Refresh rate",
+        "hw_detected": "Detected hardware (automatic)",
+        "hw_disks": "Disks (detected)",
+        "hw_psu_note": "The PSU cannot be detected automatically.",
+        "os_short": "OS",
+        "monitor": "Monitor",
+        "storage": "Storage",
+        "disk": "Disk",
+        "usage_short": "Use",
+        "bottlenecks": "Bottlenecks",
+        "edit_register": "Edit registration",
+        "registered_team": "Registered PC",
+        "dictamen": "Technical summary",
+        "no_critical": "No critical issues detected with the provided info.",
+        "recs_guides": "Recommendations and guides",
+        "best_practices": "Best practices",
+        "warnings": "Warnings",
+        "guide_prefix": "Guide:",
+        "ask_chat": "Ask in chat",
+        "update_hw": "Update hardware",
+        "chat_title": "Chat",
+        "chat_header": "Support chat",
+        "chat_sub": "Ask technical questions and get answers with your PC context.",
+        "context": "Context",
+        "status": "Status",
+        "no_team": "No PC registered yet.",
+        "register_hw": "Register hardware",
+        "send": "Send",
+        "chat_input_ph": "e.g. What should I upgrade first?",
+        "chat_net_error": "Network error. Please try again.",
+        "chat_no_reply": "I couldn't answer right now.",
+        "action_view_hw": "View my hardware",
+        "action_register_hw": "Register hardware",
+        "action_symptom_fps": "FPS drops / stutters",
+        "action_symptom_temps": "High temperatures",
+        "action_symptom_stability": "Restarts / crashes",
+        "action_symptom_network": "Ping / network",
+        "action_symptom_drivers": "Drivers",
+        "action_upgrade_priorities": "What should I upgrade first?",
+        "action_reset_chat": "Reset chat",
+        "action_review_drivers": "Check drivers",
+        "action_review_temps": "Check temperatures",
+        "action_also_stutter": "I also have stutters/FPS",
+        "action_also_restart": "It also shuts down/restarts",
+        "action_msg_show_context": "context",
+        "action_msg_upgrade_priorities": "what should I upgrade first",
+        "action_msg_symptom_fps": "I have FPS drops",
+        "action_msg_symptom_temps": "I have high temperatures",
+        "action_msg_symptom_network": "I have high ping",
+        "action_msg_symptom_stability": "it restarts or crashes while gaming",
+        "action_msg_symptom_drivers": "driver issues",
+        "action_msg_help": "help",
+        "action_msg_reset": "reset chat",
+        "summary_no_diagnosis": "No diagnosis.",
+        "summary_state": "Status: {estado} · {overall}%.",
+        "summary_bottlenecks": "Bottlenecks: {items}",
+        "summary_alerts": "Alerts: {items}",
+        "summary_priority": "Priority: {items}",
+        "unspecified": "Not specified",
+        "intro_who": "engineer Leonardo Trespalacios",
+        "intro_hi": "Hi, I'm {who}. How can I help you?",
+        "intro_mode": "Mode: {mode}.",
+        "mode_expert": "Expert AI",
+        "mode_local": "Local assistant",
+        "intro_prompt_1": "What issue do you need to solve? (FPS, temperature, restarts, network, drivers, upgrade)",
+        "intro_prompt_2": "Tell me: game/app, what happens and since when (if you don't know exact data, that's fine).",
+        "intro_prompt_2_short": "Tell me what happens and since when (if you don't know exact data, that's fine).",
+        "intro_state": "Current status: {estado} · {overall}%.",
+        "profile_name": "Name",
+        "profile_game": "Game",
+        "profile_objective": "Goal",
+
+        "export_title": "Gamer Support · Teams and diagnosis report",
+        "export_generated": "Generated: {generated_at}",
+        "export_total": "Total records: {total}",
+        "export_avg": "Average overall: {avg}%",
+        "export_state": "Status",
+        "export_count": "Count",
+        "export_date": "Date",
+        "export_os": "OS",
+        "export_disk": "Disk",
+        "export_capacity": "Capacity",
+        "export_resolution": "Resolution",
+        "export_usage": "Usage",
+        "export_source": "Source",
+        "export_overall": "Overall %",
+        "export_cpu": "CPU %",
+        "export_gpu": "GPU %",
+        "export_ram": "RAM %",
+        "export_storage": "Disk %",
+        "export_bottlenecks": "Bottlenecks",
+        "export_alerts": "Alerts",
+        "export_recs": "Recommendations",
+    },
+}
+
+
+def _t_lang(lang: str, key: str, **kwargs: Any) -> str:
+    base = TRANSLATIONS.get(lang, {})
+    fallback = TRANSLATIONS.get("es", {})
+    value = base.get(key) or fallback.get(key) or key
+    try:
+        return str(value).format(**kwargs)
+    except Exception:
+        return str(value)
+
+
+@app.context_processor
+def inject_ui_style():
+    return {"ui": _normalize_ui_style(request.cookies.get("ui-style"))}
+
+
+@app.context_processor
+def inject_i18n():
+    lang = _current_lang()
+
+    def t(key: str) -> str:
+        return _t_lang(lang, key)
+
+    return {"lang": lang, "t": t}
+
+OPTIONS: dict[str, list[str]] = {
+    "so": ["Windows 11", "Windows 10", "Linux (Ubuntu)", "Linux (Arch)", "Otro"],
+    "cpu": [
+        "Intel Core i3 (10ª gen o mejor)",
+        "Intel Core i5 (10ª gen o mejor)",
+        "Intel Core i7 (10ª gen o mejor)",
+        "Intel Core i9 (10ª gen o mejor)",
+        "AMD Ryzen 3 (3000 o mejor)",
+        "AMD Ryzen 5 (3000 o mejor)",
+        "AMD Ryzen 7 (3000 o mejor)",
+        "AMD Ryzen 9 (3000 o mejor)",
+        "Otro",
+    ],
+    "gpu": [
+        "NVIDIA GTX 1650/1660",
+        "NVIDIA RTX 2060/2070",
+        "NVIDIA RTX 3060/3070",
+        "NVIDIA RTX 4060/4070",
+        "NVIDIA RTX 4080/4090",
+        "AMD RX 6600/6650 XT",
+        "AMD RX 6700 XT/6750 XT",
+        "AMD RX 7600/7700 XT",
+        "AMD RX 7800 XT/7900 XT",
+        "Otro",
+    ],
+    "ram": ["8 GB", "16 GB", "32 GB", "64 GB", "Otro"],
+    "almacenamiento_tipo": ["HDD (SATA)", "SSD (SATA)", "SSD (NVMe)", "Otro"],
+    "almacenamiento_capacidad": ["256 GB", "512 GB", "1 TB", "2 TB", "4 TB", "Otro"],
+    "psu": ["450 W", "550 W", "650 W", "750 W", "850 W", "1000 W+", "Otro"],
+    "resolucion": ["1920×1080 (1080p)", "2560×1440 (1440p)", "3840×2160 (4K)", "Otro"],
+    "hz": ["60 Hz", "120 Hz", "144 Hz", "165 Hz", "240 Hz", "360 Hz", "Otro"],
+    "uso": [
+        "Gaming competitivo (FPS/eSports)",
+        "Gaming AAA (alta calidad)",
+        "Streaming",
+        "Edición (video/3D)",
+        "Mixto",
+        "Otro",
+    ],
+}
+
+
+def _db_path() -> str:
+    return os.path.join(os.path.dirname(__file__), "gamer_support.sqlite3")
+
+
+def _db_connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(_db_path())
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _db_init() -> None:
+    with _db_connect() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS team_records (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              created_at TEXT NOT NULL,
+              so TEXT NOT NULL,
+              cpu TEXT NOT NULL,
+              gpu TEXT NOT NULL,
+              ram TEXT NOT NULL,
+              psu TEXT NOT NULL,
+              almacenamiento_tipo TEXT NOT NULL,
+              almacenamiento_capacidad TEXT NOT NULL,
+              resolucion TEXT NOT NULL,
+              hz TEXT NOT NULL,
+              uso TEXT NOT NULL,
+              source TEXT NOT NULL,
+              ip TEXT NOT NULL
+            )
+            """.strip()
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_team_records_created_at ON team_records(created_at)")
+
+
+def _db_insert_team(team: dict[str, str], source: str) -> None:
+    _db_init()
+    created_at = datetime.now(timezone.utc).isoformat()
+    ip = (request.remote_addr or "").strip()[:64]
+    values = (
+        created_at,
+        (team.get("so") or "").strip(),
+        (team.get("cpu") or "").strip(),
+        (team.get("gpu") or "").strip(),
+        (team.get("ram") or "").strip(),
+        (team.get("psu") or "").strip(),
+        (team.get("almacenamiento_tipo") or "").strip(),
+        (team.get("almacenamiento_capacidad") or "").strip(),
+        (team.get("resolucion") or "").strip(),
+        (team.get("hz") or "").strip(),
+        (team.get("uso") or "").strip(),
+        (source or "registro").strip()[:24],
+        ip,
+    )
+    with _db_connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO team_records (
+              created_at, so, cpu, gpu, ram, psu,
+              almacenamiento_tipo, almacenamiento_capacidad, resolucion, hz, uso,
+              source, ip
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """.strip(),
+            values,
+        )
+
+
+def _db_all_teams(limit: int = 5000) -> list[dict[str, str]]:
+    _db_init()
+    with _db_connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, created_at, so, cpu, gpu, ram, psu,
+                   almacenamiento_tipo, almacenamiento_capacidad, resolucion, hz, uso,
+                   source, ip
+            FROM team_records
+            ORDER BY id DESC
+            LIMIT ?
+            """.strip(),
+            (int(limit),),
+        ).fetchall()
+    out: list[dict[str, str]] = []
+    for r in rows:
+        out.append({k: str(r[k]) for k in r.keys()})
+    return out
+
+
+@app.get("/")
+def index():
+    return render_template("index.html")
+
+
+@app.get("/set-ui/<style>")
+def set_ui(style: str):
+    normalized = _normalize_ui_style(style)
+    resp = make_response(redirect(request.referrer or url_for("index")))
+    resp.set_cookie("ui-style", normalized, max_age=60 * 60 * 24 * 365, samesite="Lax")
+    return resp
+
+
+@app.get("/set-lang/<lang>")
+def set_lang(lang: str):
+    normalized = _normalize_lang(lang)
+    resp = make_response(redirect(request.referrer or url_for("index")))
+    resp.set_cookie("lang", normalized, max_age=60 * 60 * 24 * 365, samesite="Lax")
+    return resp
+
+
+@app.post("/resultado")
+def resultado():
+    nombre = request.form.get("nombre", "").strip()
+    juego = request.form.get("juego", "").strip()
+    problema = request.form.get("problema", "").strip()
+    consulta = request.form.get("consulta", "").strip()
+
+    if not problema and consulta:
+        problema = consulta
+
+    return render_template(
+        "resultado.html",
+        nombre=nombre,
+        juego=juego,
+        problema=problema,
+    )
+
+
+def _resolve_other(selected: str, other_value: str) -> str:
+    selected = (selected or "").strip()
+    other_value = (other_value or "").strip()
+    if selected.lower() == "otro" and other_value:
+        return other_value
+    return selected
+
+
+def _parse_watts(text: str) -> Optional[int]:
+    if not text:
+        return None
+    match = re.search(r"(\d{3,4})", text)
+    if not match:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
+
+
+def _tier_from_choice(choice: str, tiers: dict[str, int], default: int = 3) -> int:
+    if not choice:
+        return default
+    return tiers.get(choice, default)
+
+
+def _team_from_form(form: Any) -> dict[str, str]:
+    return {
+        "so": _resolve_other(form.get("so"), form.get("so_otro")),
+        "cpu": _resolve_other(form.get("cpu"), form.get("cpu_otro")),
+        "gpu": _resolve_other(form.get("gpu"), form.get("gpu_otro")),
+        "ram": _resolve_other(form.get("ram"), form.get("ram_otro")),
+        "almacenamiento_tipo": _resolve_other(
+            form.get("almacenamiento_tipo"), form.get("almacenamiento_tipo_otro")
+        ),
+        "almacenamiento_capacidad": _resolve_other(
+            form.get("almacenamiento_capacidad"), form.get("almacenamiento_capacidad_otro")
+        ),
+        "psu": _resolve_other(form.get("psu"), form.get("psu_otro")),
+        "resolucion": _resolve_other(form.get("resolucion"), form.get("resolucion_otro")),
+        "hz": _resolve_other(form.get("hz"), form.get("hz_otro")),
+        "uso": _resolve_other(form.get("uso"), form.get("uso_otro")),
+    }
+
+
+def _compute_diagnosis(team: dict[str, str]) -> dict[str, Any]:
+    cpu_tiers = {
+        "Intel Core i3 (10ª gen o mejor)": 2,
+        "Intel Core i5 (10ª gen o mejor)": 3,
+        "Intel Core i7 (10ª gen o mejor)": 4,
+        "Intel Core i9 (10ª gen o mejor)": 5,
+        "AMD Ryzen 3 (3000 o mejor)": 2,
+        "AMD Ryzen 5 (3000 o mejor)": 3,
+        "AMD Ryzen 7 (3000 o mejor)": 4,
+        "AMD Ryzen 9 (3000 o mejor)": 5,
+    }
+    gpu_tiers = {
+        "NVIDIA GTX 1650/1660": 2,
+        "NVIDIA RTX 2060/2070": 3,
+        "NVIDIA RTX 3060/3070": 4,
+        "NVIDIA RTX 4060/4070": 4,
+        "NVIDIA RTX 4080/4090": 5,
+        "AMD RX 6600/6650 XT": 3,
+        "AMD RX 6700 XT/6750 XT": 4,
+        "AMD RX 7600/7700 XT": 4,
+        "AMD RX 7800 XT/7900 XT": 5,
+    }
+    ram_tiers = {"8 GB": 2, "16 GB": 3, "32 GB": 5, "64 GB": 5}
+    storage_tiers = {"HDD (SATA)": 1, "SSD (SATA)": 3, "SSD (NVMe)": 5}
+    res_tiers = {"1920×1080 (1080p)": 3, "2560×1440 (1440p)": 4, "3840×2160 (4K)": 5}
+
+    cpu_tier = _tier_from_choice(team.get("cpu", ""), cpu_tiers, default=3)
+    gpu_tier = _tier_from_choice(team.get("gpu", ""), gpu_tiers, default=3)
+    ram_tier = _tier_from_choice(team.get("ram", ""), ram_tiers, default=3)
+    storage_tier = _tier_from_choice(team.get("almacenamiento_tipo", ""), storage_tiers, default=3)
+    res_tier = _tier_from_choice(team.get("resolucion", ""), res_tiers, default=3)
+
+    psu_watts = _parse_watts(team.get("psu", ""))
+
+    usage = (team.get("uso") or "").lower()
+    usage_bias_gpu = "aaa" in usage or "competitivo" in usage or "gaming" in usage
+    usage_bias_cpu = "edición" in usage or "edicion" in usage or "stream" in usage
+
+    issues: list[dict[str, str]] = []
+    bottlenecks: list[str] = []
+    recommendations: list[dict[str, Any]] = []
+
+    component_scores = {
+        "CPU": int((cpu_tier / 5) * 100),
+        "GPU": int((gpu_tier / 5) * 100),
+        "RAM": int((ram_tier / 5) * 100),
+        "Almacenamiento": int((storage_tier / 5) * 100),
+    }
+
+    balance_gap = abs(cpu_tier - gpu_tier)
+    if balance_gap >= 2:
+        if cpu_tier < gpu_tier:
+            bottlenecks.append("CPU por debajo de la GPU (posible cuello de botella en cargas CPU-bound)")
+        else:
+            bottlenecks.append("GPU por debajo de la CPU (posible cuello de botella en juegos/3D)")
+
+    if usage_bias_gpu and gpu_tier < res_tier:
+        issues.append(
+            {
+                "titulo": "GPU limitada para la resolución objetivo",
+                "detalle": "La GPU puede quedarse corta para mantener FPS estables a esa resolución.",
+            }
+        )
+        recommendations.append(
+            {
+                "componente": "GPU",
+                "por_que": "Subir un nivel de GPU mejora FPS y estabilidad a tu resolución.",
+                "dificultad": "Media",
+                "buenas_practicas": [
+                    "Desinstala drivers anteriores con cuidado y reinstala drivers limpios.",
+                    "Verifica el espacio del gabinete y conectores PCIe de la fuente.",
+                ],
+                "advertencias": [
+                    "Asegura potencia suficiente en la fuente antes de actualizar GPU.",
+                    "Controla temperaturas y flujo de aire después del cambio.",
+                ],
+            }
+        )
+
+    if usage_bias_cpu and cpu_tier < 3:
+        issues.append(
+            {
+                "titulo": "CPU ajustada para multitarea/streaming",
+                "detalle": "Streaming/edición suele requerir más hilos y caché para evitar stutter.",
+            }
+        )
+        recommendations.append(
+            {
+                "componente": "CPU",
+                "por_que": "Una CPU de gama media/alta mejora estabilidad en multitarea.",
+                "dificultad": "Alta",
+                "buenas_practicas": [
+                    "Actualiza BIOS si es necesario para compatibilidad.",
+                    "Revisa compatibilidad de socket/chipset y cooler.",
+                ],
+                "advertencias": [
+                    "Cambios de plataforma pueden requerir nueva placa/RAM.",
+                    "Verifica temperaturas y pasta térmica.",
+                ],
+            }
+        )
+
+    if ram_tier <= 2 and ("gaming" in usage or "aaa" in usage or "edición" in usage or "edicion" in usage):
+        issues.append(
+            {
+                "titulo": "RAM baja para el uso principal",
+                "detalle": "8 GB puede generar stutter, cierres o paginación a disco en juegos modernos.",
+            }
+        )
+        recommendations.append(
+            {
+                "componente": "RAM",
+                "por_que": "16–32 GB reduce stutter y mejora estabilidad general.",
+                "dificultad": "Baja",
+                "buenas_practicas": [
+                    "Instala módulos en dual-channel si tu placa lo soporta.",
+                    "Activa XMP/EXPO si corresponde y es estable.",
+                ],
+                "advertencias": [
+                    "No mezcles kits con frecuencias/latencias muy distintas si puedes evitarlo."
+                ],
+            }
+        )
+
+    if storage_tier <= 1:
+        issues.append(
+            {
+                "titulo": "Almacenamiento lento",
+                "detalle": "Un HDD puede causar tiempos de carga altos y stutter por streaming de datos.",
+            }
+        )
+        recommendations.append(
+            {
+                "componente": "Almacenamiento",
+                "por_que": "SSD (ideal NVMe) mejora carga, respuesta y estabilidad.",
+                "dificultad": "Baja",
+                "buenas_practicas": [
+                    "Clona el sistema o reinstala en SSD para mejor resultado.",
+                    "Deja 10–15% libre para mantener rendimiento.",
+                ],
+                "advertencias": ["Revisa si tu placa soporta NVMe antes de comprar."],
+            }
+        )
+
+    if psu_watts is not None:
+        expected_psu_min = 450
+        if gpu_tier >= 4:
+            expected_psu_min = 650
+        if gpu_tier >= 5:
+            expected_psu_min = 750
+        if psu_watts < expected_psu_min:
+            issues.append(
+                {
+                    "titulo": "Fuente potencialmente insuficiente",
+                    "detalle": "La potencia de la fuente puede limitar estabilidad bajo carga (picos).",
+                }
+            )
+            recommendations.append(
+                {
+                    "componente": "Fuente de poder (PSU)",
+                    "por_que": "Una PSU adecuada reduce reinicios, coil whine y caída de voltaje.",
+                    "dificultad": "Media",
+                    "buenas_practicas": [
+                        "Prioriza certificación y calidad (no solo watts).",
+                        "Usa cables correctos y evita adaptadores dudosos.",
+                    ],
+                    "advertencias": [
+                        "No reutilices cables modulares de otra marca/fuente.",
+                        "Corta energía y descarga estática antes de manipular.",
+                    ],
+                }
+            )
+
+    weights = {"CPU": 0.28, "GPU": 0.36, "RAM": 0.2, "Almacenamiento": 0.16}
+    if usage_bias_cpu and not usage_bias_gpu:
+        weights = {"CPU": 0.36, "GPU": 0.26, "RAM": 0.24, "Almacenamiento": 0.14}
+
+    overall_score = int(
+        component_scores["CPU"] * weights["CPU"]
+        + component_scores["GPU"] * weights["GPU"]
+        + component_scores["RAM"] * weights["RAM"]
+        + component_scores["Almacenamiento"] * weights["Almacenamiento"]
+    )
+
+    if overall_score >= 80 and not issues:
+        estado = "Óptimo"
+    elif overall_score >= 55:
+        estado = "Mejorable"
+    else:
+        estado = "Crítico"
+
+    aprovechamiento = {
+        "CPU": int(min(100, (cpu_tier / max(1, gpu_tier)) * 85)) if usage_bias_gpu else 70,
+        "GPU": int(min(100, (gpu_tier / max(1, cpu_tier)) * 85)) if usage_bias_cpu else 80,
+    }
+
+    if not bottlenecks:
+        bottlenecks.append("Sin cuellos de botella evidentes con la información ingresada")
+
+    if not recommendations:
+        recommendations.append(
+            {
+                "componente": "Mantenimiento",
+                "por_que": "Mejoras de estabilidad y temperatura suelen dar resultados inmediatos.",
+                "dificultad": "Baja",
+                "buenas_practicas": [
+                    "Limpia polvo y revisa flujo de aire.",
+                    "Actualiza drivers GPU y chipset.",
+                    "Monitorea temperaturas bajo carga.",
+                ],
+                "advertencias": ["Evita overclock agresivo si priorizas estabilidad."],
+            }
+        )
+
+    return {
+        "estado": estado,
+        "overall_score": overall_score,
+        "component_scores": component_scores,
+        "bottlenecks": bottlenecks,
+        "issues": issues,
+        "recommendations": recommendations,
+        "aprovechamiento": aprovechamiento,
+    }
+
+
+def _build_guide_steps(recommendation: dict[str, Any]) -> list[dict[str, str]]:
+    componente = recommendation.get("componente", "")
+    dificultad = recommendation.get("dificultad", "Media")
+    base_steps = [
+        {"titulo": "Preparación", "detalle": "Apaga el equipo, desconecta energía y descárgate estática."},
+        {"titulo": "Verificación", "detalle": "Confirma compatibilidad física y de conectores antes del cambio."},
+        {"titulo": "Instalación", "detalle": "Realiza el cambio con cuidado siguiendo el manual de tu placa/gabinete."},
+        {"titulo": "Pruebas", "detalle": "Ejecuta pruebas de estabilidad y monitorea temperaturas."},
+    ]
+    if "Almacenamiento" in componente:
+        base_steps.insert(
+            2,
+            {"titulo": "Migración", "detalle": "Clona el sistema o reinstala para mover el SO al SSD."},
+        )
+    if "CPU" in componente:
+        base_steps.insert(
+            1,
+            {"titulo": "BIOS", "detalle": "Verifica versión de BIOS y soporte del CPU en tu placa madre."},
+        )
+    return [{"titulo": f"{componente} · {dificultad}", "detalle": ""}] + base_steps
+
+
+def _clean_name(text: str) -> str:
+    value = (text or "").strip()
+    value = re.sub(r"\s+", " ", value)
+    value = re.sub(r"[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s'-]", "", value).strip()
+    return value[:40]
+
+
+def _extract_profile_updates(text: str) -> dict[str, str]:
+    t = (text or "").strip()
+    low = t.lower()
+    updates: dict[str, str] = {}
+    m = re.search(r"\bme llamo\s+([^\n,.]{2,40})", low, flags=re.IGNORECASE)
+    if m:
+        updates["nombre"] = _clean_name(m.group(1))
+    m = re.search(r"\bmi nombre es\s+([^\n,.]{2,40})", low, flags=re.IGNORECASE)
+    if m and "nombre" not in updates:
+        updates["nombre"] = _clean_name(m.group(1))
+    if any(w in low for w in ["fps", "rendimiento", "más fps", "mas fps"]):
+        updates["objetivo"] = "FPS/fluidez"
+    if any(w in low for w in ["temperatura", "calor", "throttle", "throttling"]):
+        updates["objetivo"] = "Temperaturas/estabilidad"
+    if any(w in low for w in ["ping", "latencia", "packet loss", "pérdida", "perdida"]):
+        updates["objetivo"] = "Red/ping"
+    if any(w in low for w in ["reinicia", "pantallazo", "bsod", "crash", "se apaga"]):
+        updates["objetivo"] = "Estabilidad"
+    m = re.search(r"\bjuego[:\s]+([^\n,.]{2,60})", t, flags=re.IGNORECASE)
+    if m:
+        updates["juego"] = (m.group(1) or "").strip()[:60]
+    if "juego" not in updates:
+        m = re.search(r"\bjuego(?:\s+principal)?\s*(?:es|:)?\s*([^\n,.]{2,60})", t, flags=re.IGNORECASE)
+        if m:
+            updates["juego"] = (m.group(1) or "").strip()[:60]
+    if "juego" not in updates:
+        m = re.search(r"\bestoy jugando\s+([^\n,.]{2,60})", t, flags=re.IGNORECASE)
+        if m:
+            updates["juego"] = (m.group(1) or "").strip()[:60]
+    if "juego" not in updates:
+        m = re.search(r"\bjugando\s+([^\n,.]{2,60})", t, flags=re.IGNORECASE)
+        if m:
+            updates["juego"] = (m.group(1) or "").strip()[:60]
+
+    juego = updates.get("juego")
+    if isinstance(juego, str) and juego.strip():
+        cleaned = re.split(r"\s+(?:desde|hace)\s+", juego.strip(), maxsplit=1, flags=re.IGNORECASE)[0].strip()
+        cleaned = re.sub(r"\s+(?:ayer|hoy)$", "", cleaned, flags=re.IGNORECASE).strip()
+        updates["juego"] = cleaned[:60]
+
+    return {k: v for k, v in updates.items() if v}
+
+
+def _merge_profile(profile: Optional[dict[str, Any]], updates: dict[str, str]) -> dict[str, str]:
+    base: dict[str, str] = {}
+    if isinstance(profile, dict):
+        for k, v in profile.items():
+            if isinstance(k, str) and isinstance(v, str):
+                base[k] = v
+    for k, v in updates.items():
+        base[k] = v
+    return {k: v for k, v in base.items() if v} 
+
+
+def _profile_line(profile: Optional[dict[str, Any]]) -> str:
+    if not isinstance(profile, dict):
+        return ""
+    bits: list[str] = []
+    lang = _current_lang()
+    nombre = profile.get("nombre")
+    if isinstance(nombre, str) and nombre.strip():
+        bits.append(f"{_t_lang(lang, 'profile_name')}: {nombre.strip()}")
+    juego = profile.get("juego")
+    if isinstance(juego, str) and juego.strip():
+        bits.append(f"{_t_lang(lang, 'profile_game')}: {juego.strip()}")
+    objetivo = profile.get("objetivo")
+    if isinstance(objetivo, str) and objetivo.strip():
+        bits.append(f"{_t_lang(lang, 'profile_objective')}: {objetivo.strip()}")
+    return " · ".join(bits)
+
+
+def _chat_intro(
+    team: Optional[dict[str, str]],
+    diagnosis: Optional[dict[str, Any]],
+    profile: Optional[dict[str, Any]],
+) -> str:
+    llm_enabled = bool(os.environ.get("OPENAI_API_KEY")) or _ollama_is_running()
+    lang = _current_lang()
+    who = _t_lang(lang, "intro_who")
+    hi = _t_lang(lang, "intro_hi", who=who)
+    mode = _t_lang(lang, "mode_expert") if llm_enabled else _t_lang(lang, "mode_local")
+    mode_line = _t_lang(lang, "intro_mode", mode=mode)
+    profile_bits = _profile_line(profile)
+    profile_line = f"{profile_bits}\n\n" if profile_bits else ""
+    if not team:
+        return (
+            f"{hi}\n"
+            f"{mode_line}\n\n"
+            f"{profile_line}"
+            f"{_t_lang(lang, 'intro_prompt_1')}\n"
+            f"{_t_lang(lang, 'intro_prompt_2')}"
+        )
+    estado = (diagnosis or {}).get("estado")
+    overall = (diagnosis or {}).get("overall_score")
+    estado_line = (
+        _t_lang(lang, "intro_state", estado=estado, overall=overall) + "\n"
+        if estado is not None and overall is not None
+        else ""
+    )
+    return (
+        f"{hi}\n"
+        f"{mode_line}\n\n"
+        f"{profile_line}"
+        f"{estado_line}\n"
+        f"{_t_lang(lang, 'intro_prompt_1')}\n"
+        f"{_t_lang(lang, 'intro_prompt_2_short')}"
+    )
+
+
+def _chat_focus_from_text(t: str) -> Optional[str]:
+    keys: list[tuple[str, list[str]]] = [
+        ("gpu", ["gpu", "grafica", "gráfica", "tarjeta", "vram", "rtx", "gtx", "radeon"]),
+        ("cpu", ["cpu", "procesador", "ryzen", "intel", "i5", "i7", "i9", "hilos"]),
+        ("ram", ["ram", "memoria", "ddr", "xmp", "docp"]),
+        ("storage", ["ssd", "nvme", "disco", "almacenamiento", "hdd", "sata"]),
+        ("psu", ["psu", "fuente", "watt", "watts", "poder", "voltaje"]),
+        ("temps", ["temp", "temper", "calor", "thermal", "throttle", "throttling"]),
+        ("drivers", ["driver", "drivers", "nvidia", "amd", "ddu", "chipset"]),
+        ("network", ["red", "ping", "latencia", "packet", "perdida", "pérdida", "wifi", "ethernet"]),
+        ("fps", ["fps", "stutter", "tiron", "tirones", "lag", "microstutter", "frametime"]),
+        ("stability", ["crash", "cuelga", "reinicia", "reinicio", "pantallazo", "bsod", "error"]),
+        ("upgrade", ["upgrade", "mejorar", "mejora", "actualizar", "cambiar", "comprar"]),
+        ("install", ["instalar", "instalacion", "instalación", "montar", "armar"]),
+    ]
+    for key, words in keys:
+        if any(w in t for w in words):
+            return key
+    return None
+
+
+def _last_user_focus(history: list[dict[str, str]]) -> Optional[str]:
+    for item in reversed(history or []):
+        if item.get("role") != "user":
+            continue
+        focus = _chat_focus_from_text((item.get("text") or "").lower())
+        if focus:
+            return focus
+    return None
+
+
+def _team_line(team: dict[str, str]) -> str:
+    lang = _current_lang()
+    unspecified = _t_lang(lang, "unspecified")
+    return (
+        f"CPU: {team.get('cpu') or unspecified} · GPU: {team.get('gpu') or unspecified} · "
+        f"RAM: {team.get('ram') or unspecified} · {_t_lang(lang, 'disk')}: {team.get('almacenamiento_tipo') or unspecified} · "
+        f"{_t_lang(lang, 'monitor')}: {team.get('resolucion') or unspecified} @ {team.get('hz') or unspecified} · "
+        f"{_t_lang(lang, 'usage_short')}: {team.get('uso') or unspecified}"
+    )
+
+
+def _pick_recommendations(diagnosis: Optional[dict[str, Any]], limit: int = 3) -> list[dict[str, Any]]:
+    recs = (diagnosis or {}).get("recommendations") or []
+    if not isinstance(recs, list):
+        return []
+    return [r for r in recs if isinstance(r, dict)][:limit]
+
+
+def _is_greeting(t_norm: str) -> bool:
+    greetings = [
+        "hola",
+        "hello",
+        "hi",
+        "hey",
+        "buenas",
+        "buenos dias",
+        "buenos días",
+        "buenas tardes",
+        "buenas noches",
+        "que tal",
+        "qué tal",
+    ]
+    return t_norm in greetings or any(t_norm.startswith(g + " ") for g in greetings)
+
+
+def _chat_intent(text: str) -> str:
+    t = (text or "").lower()
+    t_norm = re.sub(r"\s+", " ", t).strip()
+    if not t_norm:
+        return "empty"
+    if _is_greeting(t_norm):
+        return "greeting"
+    if any(x in t_norm for x in ["gracias", "muchas gracias", "thx", "thanks"]):
+        return "thanks"
+    if any(w in t_norm for w in ["reset", "reiniciar", "borrar chat", "limpiar chat", "clear"]):
+        return "reset"
+    if any(
+        w in t_norm
+        for w in [
+            "ayuda",
+            "help",
+            "menu",
+            "menú",
+            "opciones",
+            "acciones",
+            "botones",
+            "qué puedes hacer",
+            "que puedes hacer",
+        ]
+    ):
+        return "help"
+    if any(w in t_norm for w in ["adios", "adiós", "chau", "chao", "hasta luego", "nos vemos", "bye"]):
+        return "goodbye"
+    if any(w in t_norm for w in ["resumen", "equipo", "context", "contexto", "specs", "especificaciones"]):
+        return "show_context"
+    return "other"
+
+
+def _chat_action_message(action_id: str) -> Optional[str]:
+    lang = _current_lang()
+    mapping: dict[str, str] = {
+        "show_context": "action_msg_show_context",
+        "upgrade_priorities": "action_msg_upgrade_priorities",
+        "symptom_fps": "action_msg_symptom_fps",
+        "symptom_temps": "action_msg_symptom_temps",
+        "symptom_network": "action_msg_symptom_network",
+        "symptom_stability": "action_msg_symptom_stability",
+        "symptom_drivers": "action_msg_symptom_drivers",
+        "help": "action_msg_help",
+        "reset_chat": "action_msg_reset",
+    }
+    action_norm = (action_id or "").strip().lower()
+    key = mapping.get(action_norm)
+    return _t_lang(lang, key) if key else None
+
+
+def _chat_context_payload(
+    team: Optional[dict[str, str]],
+    diagnosis: Optional[dict[str, Any]],
+    profile: Optional[dict[str, Any]],
+    focus: Optional[str],
+    intent: str,
+) -> dict[str, Any]:
+    game = ""
+    objective = ""
+    if isinstance(profile, dict):
+        if isinstance(profile.get("juego"), str):
+            game = (profile.get("juego") or "").strip()
+        if isinstance(profile.get("objetivo"), str):
+            objective = (profile.get("objetivo") or "").strip()
+    estado = (diagnosis or {}).get("estado") if isinstance(diagnosis, dict) else None
+    overall = (diagnosis or {}).get("overall_score") if isinstance(diagnosis, dict) else None
+    ctx: dict[str, Any] = {
+        "version": 1,
+        "intent": intent,
+        "focus": focus or "",
+        "game": game,
+        "objective": objective,
+        "has_team": bool(team),
+    }
+    if estado is not None:
+        ctx["estado"] = estado
+    if overall is not None:
+        ctx["overall"] = overall
+    return ctx
+
+
+def _chat_actions(
+    intent: str,
+    team: Optional[dict[str, str]],
+    diagnosis: Optional[dict[str, Any]],
+    profile: Optional[dict[str, Any]],
+    focus: Optional[str],
+) -> list[dict[str, Any]]:
+    lang = _current_lang()
+    actions: list[dict[str, Any]] = []
+    if team:
+        actions.append({"id": "show_context", "label": _t_lang(lang, "action_view_hw"), "type": "postback"})
+    else:
+        actions.append({"id": "go_registro", "label": _t_lang(lang, "action_register_hw"), "type": "link", "href": "/registro"})
+
+    if focus in [None, "", "unknown"] or intent in ["greeting", "help", "reset", "thanks"]:
+        actions.extend(
+            [
+                {"id": "symptom_fps", "label": _t_lang(lang, "action_symptom_fps"), "type": "postback"},
+                {"id": "symptom_temps", "label": _t_lang(lang, "action_symptom_temps"), "type": "postback"},
+                {"id": "symptom_stability", "label": _t_lang(lang, "action_symptom_stability"), "type": "postback"},
+                {"id": "symptom_network", "label": _t_lang(lang, "action_symptom_network"), "type": "postback"},
+                {"id": "symptom_drivers", "label": _t_lang(lang, "action_symptom_drivers"), "type": "postback"},
+            ]
+        )
+        if team:
+            actions.append(
+                {"id": "upgrade_priorities", "label": _t_lang(lang, "action_upgrade_priorities"), "type": "postback"}
+            )
+    else:
+        if focus == "fps":
+            actions.extend(
+                [
+                    {"id": "symptom_drivers", "label": _t_lang(lang, "action_review_drivers"), "type": "postback"},
+                    {"id": "symptom_temps", "label": _t_lang(lang, "action_review_temps"), "type": "postback"},
+                ]
+            )
+        elif focus == "network":
+            actions.append({"id": "symptom_fps", "label": _t_lang(lang, "action_also_stutter"), "type": "postback"})
+        elif focus == "temps":
+            actions.append(
+                {"id": "symptom_stability", "label": _t_lang(lang, "action_also_restart"), "type": "postback"}
+            )
+
+    actions.append({"id": "reset_chat", "label": _t_lang(lang, "action_reset_chat"), "type": "postback"})
+
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for a in actions:
+        a_id = a.get("id")
+        if not isinstance(a_id, str) or not a_id.strip():
+            continue
+        if a_id in seen:
+            continue
+        seen.add(a_id)
+        deduped.append(a)
+        if len(deduped) >= 6:
+            break
+    return deduped
+
+
+def _chat_answer(
+    message: str,
+    team: Optional[dict[str, str]],
+    diagnosis: Optional[dict[str, Any]],
+    history: Optional[list[dict[str, str]]],
+    profile: Optional[dict[str, Any]],
+) -> str:
+    text = (message or "").strip()
+    if not text:
+        return "Escribe tu duda y te respondo con base técnica."
+
+    t = text.lower()
+    t_norm = re.sub(r"\s+", " ", t).strip()
+    if _is_greeting(t_norm):
+        if team:
+            return "Hola. ¿Qué problema necesitas resolver?"
+        return "Hola. ¿Qué problema necesitas resolver y qué juego/app estás usando?"
+    if any(x in t_norm for x in ["gracias", "muchas gracias", "thx", "thanks"]):
+        return "De nada. ¿Qué necesitas resolver ahora?"
+
+    if any(w in t for w in ["reset", "reiniciar", "borrar chat", "limpiar chat", "clear"]):
+        return "Listo. Reinicié la conversación. Dime el problema o el objetivo y empezamos."
+
+    if any(w in t_norm for w in ["ayuda", "help", "menu", "menú", "opciones", "acciones", "botones"]):
+        return (
+            "Puedo ayudarte con: FPS/tirones, temperaturas, reinicios/crasheos, red/ping, drivers y upgrades.\n\n"
+            "Dime qué te pasa (y el juego) o usa los botones de abajo."
+        )
+
+    if any(w in t_norm for w in ["adios", "adiós", "chau", "chao", "hasta luego", "nos vemos", "bye"]):
+        return "Dale. Si te vuelve a pasar, escríbeme y lo resolvemos."
+
+    if not team:
+        if any(w in t for w in ["compat", "upgrade", "mejor", "mejora", "actualiza", "comprar"]):
+            game = ""
+            if isinstance(profile, dict) and isinstance(profile.get("juego"), str):
+                game = (profile.get("juego") or "").strip()
+            game_q = f" (¿te pasa en {game} o en otro?)" if game else ""
+            return (
+                "Para compatibilidad real necesito el registro del equipo.\n\n"
+                f"1) ¿Qué síntoma tienes?{game_q}\n"
+                "2) ¿Desde cuándo empezó?"
+            )
+        return (
+            "Puedo ayudarte.\n\n"
+            "1) ¿Cuál es el síntoma (FPS, reinicios, temperatura, ping, drivers)?\n"
+            "2) ¿Qué CPU/GPU/RAM y resolución/Hz tienes?"
+        )
+
+    profile_game = ""
+    profile_objetivo = ""
+    if isinstance(profile, dict):
+        if isinstance(profile.get("juego"), str):
+            profile_game = (profile.get("juego") or "").strip()
+        if isinstance(profile.get("objetivo"), str):
+            profile_objetivo = (profile.get("objetivo") or "").strip()
+
+    focus = _chat_focus_from_text(t) or _last_user_focus(history or [])
+    last_bot = ""
+    for item in reversed(history or []):
+        if item.get("role") in ["bot", "assistant"]:
+            last_bot = item.get("text") or ""
+            break
+    gpu = team.get("gpu", "No especificada")
+    cpu = team.get("cpu", "No especificada")
+    ram = team.get("ram", "No especificada")
+    storage = team.get("almacenamiento_tipo", "No especificado")
+    resolucion = team.get("resolucion", "No especificada")
+    uso = team.get("uso", "No especificado")
+
+    if any(w in t for w in ["resumen", "equipo", "context", "contexto", "specs", "especificaciones"]):
+        base = _team_line(team)
+        estado = (diagnosis or {}).get("estado")
+        overall = (diagnosis or {}).get("overall_score")
+        if estado is not None and overall is not None:
+            return f"{base}\nEstado: {estado} · {overall}%."
+        return base
+
+    if focus in ["upgrade", "gpu", "cpu", "ram", "storage", "psu"] and any(
+        w in t for w in ["upgrade", "mejor", "mejora", "actualiza", "cambiar", "comprar", "prioridad"]
+    ):
+        recs = _pick_recommendations(diagnosis, limit=3)
+        estado = (diagnosis or {}).get("estado", "Mejorable")
+        if recs:
+            obj_line = f"Objetivo: {profile_objetivo}.\n" if profile_objetivo else ""
+            lines = [f"Upgrade/Prioridades\n\nDiagnóstico\nPrioridad sugerida ({estado}):"]
+            if obj_line:
+                lines.append(obj_line.strip())
+            for i, r in enumerate(recs, start=1):
+                comp = r.get("componente", "Componente")
+                por_que = r.get("por_que", "")
+                lines.append(f"{i}) {comp}: {por_que}")
+            if profile_objetivo:
+                lines.append("\nPreguntas\n1) ¿Presupuesto?\n2) ¿País?")
+            else:
+                lines.append("\nPreguntas\n1) ¿Presupuesto?\n2) ¿Prioridad: FPS, calidad o estabilidad?")
+            return "\n".join(lines)
+        return (
+            "Upgrade/Prioridades\n\n"
+            "Diagnóstico\n"
+            f"Con {resolucion} y uso {uso}, primero priorizo: SSD si vienes de HDD, luego RAM (si es baja), y GPU/CPU según objetivo.\n\n"
+            "Preguntas\n"
+            "1) ¿Presupuesto?\n"
+            "2) ¿Juego/app principal?"
+        )
+
+    if focus == "fps":
+        extra = f" · Juego: {profile_game}" if profile_game else ""
+        q1 = f"1) ¿Te pasa solo en {profile_game} o también en otros juegos?" if profile_game else "1) ¿Qué juego/app?"
+        return (
+            "Tirones / Bajones de FPS\n\n"
+            "Diagnóstico\n"
+            f"Equipo: CPU {cpu}, GPU {gpu}, RAM {ram}, disco {storage}, {resolucion}{extra}.\n\n"
+            "Qué hacer\n"
+            "1) Actualiza drivers de la tarjeta de video (y de la placa) y reinicia.\n"
+            "2) Cierra programas en segundo plano y overlays (Discord/Xbox Bar/GeForce/AMD).\n"
+            "3) En el juego: baja texturas 1 nivel y limita FPS a tu Hz (ej. 144).\n"
+            "\nPreguntas\n"
+            f"{q1}\n"
+            "2) ¿Empezó tras una actualización o cambio (drivers/Windows/juego)?"
+        )
+
+    if focus == "temps":
+        return (
+            "Temperaturas\n\n"
+            "Diagnóstico\n"
+            "Si el equipo se calienta mucho puede bajar el rendimiento o apagarse.\n\n"
+            "Qué hacer\n"
+            "1) Limpieza de polvo y revisa que los ventiladores giren.\n"
+            "2) Mejora el flujo de aire (frente mete aire, atrás saca aire).\n"
+            "3) Si sigue igual: cambiar pasta térmica (CPU/GPU) o bajar un poco el voltaje de la GPU.\n\n"
+            "Preguntas\n"
+            "1) ¿Cuántos °C te marca CPU y GPU jugando?\n"
+            "2) ¿Se apaga o solo baja los FPS?"
+        )
+
+    if focus == "stability":
+        return (
+            "Estabilidad (reinicios/crasheos/BSOD)\n\n"
+            "Diagnóstico\n"
+            "Buscamos si es por drivers, RAM o temperatura/fuente.\n\n"
+            "Qué hacer\n"
+            "1) Si empezó tras actualizar drivers: reinstalación limpia del driver de video.\n"
+            "2) Si reinicia al jugar: revisa temperaturas y la fuente (PSU).\n"
+            "3) Si tienes XMP/DOCP activo (ajuste de RAM en BIOS): prueba desactivarlo.\n"
+            "\nPreguntas\n"
+            "1) ¿Qué pasa exactamente (se reinicia, se congela, sale al escritorio)?\n"
+            "2) ¿Cuándo ocurre (solo jugando o también en escritorio)?"
+        )
+
+    if focus == "network":
+        q2 = f"2) ¿Ping promedio + picos en {profile_game}?" if profile_game else "2) ¿Juego y ping promedio + picos?"
+        return (
+            "Red/Ping\n\n"
+            "Diagnóstico\n"
+            "Primero confirmamos si el problema está en tu Wi‑Fi/PC o en el proveedor.\n\n"
+            "Qué hacer\n"
+            "1) Si puedes: usa cable (Ethernet). Si no: Wi‑Fi 5 GHz.\n"
+            "2) Pausa descargas/updates mientras juegas.\n"
+            "3) Reinicia router y prueba de nuevo.\n\n"
+            "Preguntas\n"
+            "1) ¿Wi‑Fi o cable?\n"
+            f"{q2}"
+        )
+
+    if focus == "drivers":
+        return (
+            "Drivers/Software\n\n"
+            "Diagnóstico\n"
+            "Muchas fallas se arreglan ordenando drivers y reduciendo programas extra.\n\n"
+            "Qué hacer\n"
+            "1) Actualiza el driver de video (NVIDIA/AMD).\n"
+            "2) Si empeoró tras actualizar: reinstalación limpia.\n"
+            "3) Desactiva overlays (Discord/Xbox Bar/GeForce/AMD) para probar.\n\n"
+            "Preguntas\n"
+            "1) ¿Windows 10/11 u otro?\n"
+            "2) ¿Empezó tras actualizar drivers?"
+        )
+
+    if focus == "ram":
+        if "8" in ram:
+            return (
+                "RAM\n\n"
+                "Diagnóstico\n"
+                "Con 8 GB es normal ver stutter, cargas pesadas y cierres por falta de memoria.\n\n"
+                "Qué hacer\n"
+                "1) Subir a 16 GB (ideal 2 memorias iguales).\n"
+                "2) Cierra apps pesadas mientras juegas (Chrome/Discord/stream).\n\n"
+                "Preguntas\n"
+                "1) ¿DDR4 o DDR5?\n"
+                "2) ¿1 o 2 módulos?"
+            )
+        if "16" in ram:
+            q1 = f"1) ¿Qué juego/app (ahora: {profile_game})?" if profile_game else "1) ¿Qué juego/app?"
+            return (
+                "RAM\n\n"
+                "Diagnóstico\n"
+                "16 GB suele estar bien. Si se llena, aparecen tirones/cierres.\n\n"
+                "Preguntas\n"
+                f"{q1}\n"
+                "2) ¿La RAM llega cerca de 100%?"
+            )
+        return "RAM: por capacidad estás bien. Si hay stutter, revisamos tiempos/dual‑channel y almacenamiento."
+
+    if focus == "storage":
+        if "hdd" in storage.lower():
+            return (
+                "Almacenamiento\n\n"
+                "Diagnóstico\n"
+                "De HDD a SSD: es el upgrade más notorio en respuesta, cargas y stutter por streaming de assets.\n\n"
+                "Acciones (paso a paso)\n"
+                "1) Si tu placa soporta NVMe: NVMe.\n"
+                "2) Si no: SSD SATA igual mejora muchísimo.\n\n"
+                "Preguntas\n"
+                "1) ¿Tu placa tiene ranura M.2 NVMe?\n"
+                "2) ¿Capacidad objetivo (GB/TB)?"
+            )
+        if "sata" in storage.lower():
+            return (
+                "Almacenamiento\n\n"
+                "Diagnóstico\n"
+                "SSD SATA está bien. NVMe mejora latencia/cargas, más notorio en tareas pesadas que en FPS.\n\n"
+                "Preguntas\n"
+                "1) ¿Tu objetivo es cargas o trabajo pesado?\n"
+                "2) ¿Qué placa tienes?"
+            )
+        return "Almacenamiento: ya es rápido. Si buscas más FPS, prioriza GPU/CPU; si buscas estabilidad, revisa RAM/temperaturas."
+
+    if focus == "gpu":
+        return (
+            "GPU\n\n"
+            "Diagnóstico\n"
+            f"Con {resolucion} y uso {uso}, la GPU suele mandar en FPS.\n\n"
+            "Preguntas\n"
+            "1) ¿Presupuesto y país?\n"
+            "2) ¿FPS (competitivo) o calidad (AAA)?"
+        )
+
+    if focus == "cpu":
+        return (
+            "CPU\n\n"
+            "Diagnóstico\n"
+            "La CPU afecta mínimos de FPS, stutter y multitarea.\n\n"
+            "Preguntas\n"
+            "1) ¿Qué placa madre (chipset) tienes?\n"
+            "2) ¿Tu objetivo es FPS, streaming o edición?"
+        )
+
+    if focus == "psu":
+        psu = team.get("psu", "")
+        return (
+            "PSU/Fuente\n\n"
+            "Diagnóstico\n"
+            f"Actualmente: {psu}. Para validar si alcanza de verdad hace falta el modelo exacto.\n\n"
+            "Preguntas\n"
+            "1) ¿Modelo exacto de la fuente?\n"
+            "2) ¿Qué GPU quieres instalar?"
+        )
+
+    if focus == "install":
+        recs = _pick_recommendations(diagnosis, limit=1)
+        if recs:
+            steps = _build_guide_steps(recs[0])
+            return "Guía rápida: " + " → ".join(s["titulo"] for s in steps[1:])
+        return (
+            "Instalación/Upgrade\n\n"
+            "Preguntas\n"
+            "1) ¿Qué vas a instalar o cambiar (GPU/RAM/SSD/CPU)?\n"
+            "2) ¿PC de escritorio o laptop?"
+        )
+
+    return (
+        "Entendido.\n\n"
+        "Diagnóstico\n"
+        "Necesito precisar el síntoma para darte un plan de acción.\n\n"
+        "Preguntas\n"
+        + (
+            f"1) ¿Qué pasa exactamente y desde cuándo? (juego: {profile_game})\n2) ¿Qué objetivo buscas (FPS, estabilidad, temperaturas o red)?\n\n"
+            if profile_game
+            else "1) ¿Juego/app principal?\n2) ¿Qué pasa exactamente y desde cuándo?\n\n"
+        )
+        + f"Contexto actual: {cpu} + {gpu}, {ram}, {storage}, {resolucion}."
+    )
+
+
+def _llm_client():
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        return None
+    try:
+        from openai import OpenAI
+    except Exception:
+        return None
+    base_url = os.environ.get("OPENAI_BASE_URL")
+    if base_url:
+        return OpenAI(api_key=api_key, base_url=base_url)
+    return OpenAI(api_key=api_key)
+
+
+def _llm_model_name() -> str:
+    return os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+
+
+def _diagnosis_summary(diagnosis: Optional[dict[str, Any]]) -> str:
+    lang = _current_lang()
+    if not diagnosis:
+        return _t_lang(lang, "summary_no_diagnosis")
+    estado = diagnosis.get("estado", "Mejorable")
+    overall = diagnosis.get("overall_score", "N/A")
+    issues = diagnosis.get("issues") or []
+    bottlenecks = diagnosis.get("bottlenecks") or []
+    recs = diagnosis.get("recommendations") or []
+    parts: list[str] = [_t_lang(lang, "summary_state", estado=estado, overall=overall)]
+    if isinstance(bottlenecks, list) and bottlenecks:
+        parts.append(_t_lang(lang, "summary_bottlenecks", items="; ".join(str(x) for x in bottlenecks[:3])))
+    if isinstance(issues, list) and issues:
+        parts.append(
+            _t_lang(
+                lang,
+                "summary_alerts",
+                items="; ".join(str(x.get("titulo", "")) for x in issues[:3] if isinstance(x, dict)),
+            )
+        )
+    if isinstance(recs, list) and recs:
+        parts.append(
+            _t_lang(
+                lang,
+                "summary_priority",
+                items=", ".join(str(x.get("componente", "")) for x in recs[:3] if isinstance(x, dict)),
+            )
+        )
+    return "\n".join(p for p in parts if p.strip())
+
+
+def _llm_messages(
+    message: str,
+    team: Optional[dict[str, str]],
+    diagnosis: Optional[dict[str, Any]],
+    history: Optional[list[dict[str, str]]],
+    profile: Optional[dict[str, Any]],
+) -> list[dict[str, str]]:
+    lang = _current_lang()
+    if lang == "en":
+        role = "You are an expert in PC gaming hardware and software."
+        style = (
+            "Respond in English with a professional tone. Be clear and concrete. "
+            "Explain for a gamer who is not a hardware expert (simple language). "
+            "Start with the plan, then ask only what's necessary to proceed. "
+            "Avoid long answers: max 6–10 lines. "
+            "If critical info is missing, ask 1–2 questions. "
+            "Avoid jargon; if you use any, explain it in 3–5 words. "
+            "Do not invent information.\n\n"
+            "Format:\n"
+            "TITLE\n"
+            "Diagnosis (1–2 lines)\n"
+            "What to do (1–3 steps)\n"
+            "Questions (0–2)"
+        )
+        safety = "Do not invent exact models. If unsure, say so and ask for data."
+    else:
+        role = "Eres un experto técnico en hardware y software para PC gamer."
+        style = (
+            "Responde en español con tono profesional. Sé claro y concreto. "
+            "Explica para un gamer que no es experto en hardware (lenguaje simple). "
+            "Primero da la solución/plan, luego pregunta solo lo mínimo para avanzar. "
+            "Evita respuestas largas: máximo 6–10 líneas. "
+            "Si faltan datos críticos, haz 1–2 preguntas. "
+            "Evita siglas y jerga; si usas alguna, explícala en 3–5 palabras. "
+            "No inventes información.\n\n"
+            "Formato:\n"
+            "TÍTULO\n"
+            "Diagnóstico (1–2 líneas)\n"
+            "Qué hacer (1–3 pasos)\n"
+            "Preguntas (0–2)"
+        )
+        safety = "No inventes modelos exactos. Si no sabes, dilo y pide datos."
+    context_lines: list[str] = []
+    profile_line = _profile_line(profile)
+    if profile_line:
+        context_lines.append("Preferencias/recuerdos del usuario:")
+        context_lines.append(profile_line)
+    if team:
+        context_lines.append("Equipo del usuario:")
+        context_lines.append(_team_line(team))
+    if diagnosis:
+        context_lines.append("Diagnóstico del usuario:")
+        context_lines.append(_diagnosis_summary(diagnosis))
+    context = "\n".join(context_lines).strip() or "Sin contexto del equipo."
+    msgs: list[dict[str, str]] = [
+        {"role": "system", "content": f"{role}\n{style}\n{safety}\n\nContexto:\n{context}"},
+    ]
+    for item in (history or [])[-10:]:
+        r = item.get("role")
+        txt = item.get("text") or ""
+        if r == "user":
+            msgs.append({"role": "user", "content": txt})
+        elif r in ["bot", "assistant"]:
+            msgs.append({"role": "assistant", "content": txt})
+    msgs.append({"role": "user", "content": message})
+    return msgs
+
+
+def _llm_chat_answer(
+    message: str,
+    team: Optional[dict[str, str]],
+    diagnosis: Optional[dict[str, Any]],
+    history: Optional[list[dict[str, str]]],
+    profile: Optional[dict[str, Any]],
+) -> Optional[str]:
+    client = _llm_client()
+    if not client:
+        return None
+    model = _llm_model_name()
+    try:
+        resp = client.chat.completions.create(
+            model=model,
+            messages=_llm_messages(message, team, diagnosis, history, profile),
+            temperature=0.7,
+        )
+    except Exception:
+        return None
+    text = ""
+    try:
+        text = (resp.choices[0].message.content or "").strip()
+    except Exception:
+        text = ""
+    return text or None
+
+
+def _http_post_json(url: str, payload: dict[str, Any], timeout_s: float) -> Optional[dict[str, Any]]:
+    try:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            raw = resp.read()
+        return json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _split_response(text: str) -> list[str]:
+    normalized = (text or "").replace("\r\n", "\n").strip()
+    if not normalized:
+        return []
+    normalized = normalized.replace("\n\n---\n\n", "\n\n")
+    parts = [p.strip() for p in re.split(r"\n{2,}", normalized) if p.strip()]
+    final: list[str] = []
+    for p in parts:
+        if len(p) <= 700:
+            final.append(p)
+            continue
+        lines = p.split("\n")
+        chunk = ""
+        for line in lines:
+            nxt = (chunk + "\n" + line).strip() if chunk else line.strip()
+            if len(nxt) > 700 and chunk:
+                final.append(chunk.strip())
+                chunk = line.strip()
+            else:
+                chunk = nxt
+        if chunk.strip():
+            final.append(chunk.strip())
+    return final[:6]
+
+
+def _ollama_base_url() -> str:
+    return (os.environ.get("OLLAMA_BASE_URL") or "http://localhost:11434").rstrip("/")
+
+
+def _ollama_model_name() -> str:
+    return os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+
+
+def _ollama_is_running() -> bool:
+    payload = {"model": _ollama_model_name(), "messages": [{"role": "system", "content": "ping"}], "stream": False}
+    url = f"{_ollama_base_url()}/api/chat"
+    return _http_post_json(url, payload, timeout_s=0.35) is not None
+
+
+def _ollama_chat_answer(
+    message: str,
+    team: Optional[dict[str, str]],
+    diagnosis: Optional[dict[str, Any]],
+    history: Optional[list[dict[str, str]]],
+    profile: Optional[dict[str, Any]],
+) -> Optional[str]:
+    url = f"{_ollama_base_url()}/api/chat"
+    payload = {
+        "model": _ollama_model_name(),
+        "messages": _llm_messages(message, team, diagnosis, history, profile),
+        "stream": False,
+        "options": {"temperature": 0.7},
+    }
+    data = _http_post_json(url, payload, timeout_s=12.0)
+    if not data:
+        return None
+    msg = data.get("message") or {}
+    content = (msg.get("content") or "").strip()
+    return content or None
+
+
+def _structured_fallback(text: str) -> str:
+    normalized = (text or "").replace("\r\n", "\n").strip()
+    if not normalized:
+        return ""
+    if "\n\n" in normalized:
+        return normalized
+    if "\n" in normalized:
+        return normalized.replace("\n", "\n\n", 1)
+    return normalized
+
+
+@app.get("/registro")
+def registro():
+    if not isinstance(session.get("hw_scan_nonce"), str) or not session.get("hw_scan_nonce"):
+        session["hw_scan_nonce"] = secrets.token_urlsafe(24)
+    return render_template("registro.html", options=OPTIONS, team=session.get("team"), hw_scan_nonce=session["hw_scan_nonce"])
+
+
+@app.post("/registro")
+def registro_post():
+    team = _team_from_form(request.form)
+    session["team"] = team
+    try:
+        _db_insert_team(team, source="registro")
+    except Exception:
+        pass
+    return redirect(url_for("diagnostico"))
+
+
+@app.get("/export/equipos.csv")
+def export_equipos_csv():
+    rows = _db_all_teams(limit=5000)
+    export_format = (request.args.get("format") or "csv").strip().lower()
+    download = (request.args.get("download") or "").strip() in ["1", "true", "yes"]
+
+    if export_format in ["xls", "excel", "html"]:
+        lang = _current_lang()
+
+        def t(key: str, **kwargs: Any) -> str:
+            return _t_lang(lang, key, **kwargs)
+
+        enriched: list[dict[str, Any]] = []
+        estado_counts: dict[str, int] = {}
+        total_overall = 0
+        overall_n = 0
+        for r in rows:
+            team = {k: str(r.get(k, "")) for k in r.keys()} if hasattr(r, "keys") else dict(r)
+            diagnosis = _compute_diagnosis(team)
+            estado = str(diagnosis.get("estado") or "N/A")
+            overall = diagnosis.get("overall_score")
+            try:
+                overall_i = int(overall)
+            except Exception:
+                overall_i = None
+            estado_counts[estado] = estado_counts.get(estado, 0) + 1
+            if overall_i is not None:
+                total_overall += overall_i
+                overall_n += 1
+            component_scores = diagnosis.get("component_scores") if isinstance(diagnosis.get("component_scores"), dict) else {}
+            bottlenecks = diagnosis.get("bottlenecks") if isinstance(diagnosis.get("bottlenecks"), list) else []
+            issues = diagnosis.get("issues") if isinstance(diagnosis.get("issues"), list) else []
+            recs = diagnosis.get("recommendations") if isinstance(diagnosis.get("recommendations"), list) else []
+
+            issues_s = "; ".join(
+                str(i.get("titulo") or "").strip() for i in issues if isinstance(i, dict) and str(i.get("titulo") or "").strip()
+            )
+            bottlenecks_s = "; ".join(str(b).strip() for b in bottlenecks if str(b).strip())
+            recs_s = "; ".join(
+                str(rc.get("componente") or "").strip()
+                for rc in recs
+                if isinstance(rc, dict) and str(rc.get("componente") or "").strip()
+            )
+            enriched.append(
+                {
+                    **{k: str(r.get(k, "")) for k in r.keys()},
+                    "estado": estado,
+                    "overall_score": str(overall_i) if overall_i is not None else "",
+                    "score_cpu": str(component_scores.get("CPU") or ""),
+                    "score_gpu": str(component_scores.get("GPU") or ""),
+                    "score_ram": str(component_scores.get("RAM") or ""),
+                    "score_storage": str(component_scores.get("Almacenamiento") or ""),
+                    "bottlenecks": bottlenecks_s,
+                    "issues": issues_s,
+                    "recomendaciones": recs_s,
+                }
+            )
+
+        avg_overall = int(round(total_overall / overall_n)) if overall_n else 0
+        generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+        def esc(v: Any) -> str:
+            return html.escape(str(v or ""))
+
+        out = io.StringIO()
+        out.write("<html><head><meta charset='utf-8' />")
+        out.write(
+            "<style>"
+            "body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#111;}"
+            ".title{font-size:16pt;font-weight:700;color:#1f4e79;margin:0 0 6px 0;}"
+            ".sub{color:#555;margin:0 0 14px 0;}"
+            "table{border-collapse:collapse;width:100%;}"
+            "th,td{border:1px solid #d0d7de;padding:6px 8px;vertical-align:top;}"
+            "th{background:#1f4e79;color:#fff;font-weight:700;}"
+            "tr:nth-child(even) td{background:#f6f8fa;}"
+            ".kpi td{background:#fff !important;}"
+            ".kpi th{background:#0b2e4d;}"
+            ".num{text-align:right;}"
+            "</style></head><body>"
+        )
+        out.write(f"<div class='title'>{esc(t('export_title'))}</div>")
+        out.write(
+            f"<div class='sub'>{esc(t('export_generated', generated_at=generated_at))} · "
+            f"{esc(t('export_total', total=len(enriched)))} · {esc(t('export_avg', avg=avg_overall))}</div>"
+        )
+
+        out.write(f"<table class='kpi'><tr><th>{esc(t('export_state'))}</th><th class='num'>{esc(t('export_count'))}</th></tr>")
+        for estado, cnt in sorted(estado_counts.items(), key=lambda x: (-x[1], x[0])):
+            out.write(f"<tr><td>{esc(estado)}</td><td class='num'>{esc(cnt)}</td></tr>")
+        out.write("</table><br/>")
+
+        cols = [
+            ("id", "ID"),
+            ("created_at", t("export_date")),
+            ("so", t("export_os")),
+            ("cpu", "CPU"),
+            ("gpu", "GPU"),
+            ("ram", "RAM"),
+            ("almacenamiento_tipo", t("export_disk")),
+            ("almacenamiento_capacidad", t("export_capacity")),
+            ("psu", "PSU"),
+            ("resolucion", t("export_resolution")),
+            ("hz", "Hz"),
+            ("uso", t("export_usage")),
+            ("source", t("export_source")),
+            ("estado", t("export_state")),
+            ("overall_score", t("export_overall")),
+            ("score_cpu", t("export_cpu")),
+            ("score_gpu", t("export_gpu")),
+            ("score_ram", t("export_ram")),
+            ("score_storage", t("export_storage")),
+            ("bottlenecks", t("export_bottlenecks")),
+            ("issues", t("export_alerts")),
+            ("recomendaciones", t("export_recs")),
+        ]
+
+        out.write("<table><tr>")
+        for _, label in cols:
+            out.write(f"<th>{esc(label)}</th>")
+        out.write("</tr>")
+        for row in enriched:
+            out.write("<tr>")
+            for key, _ in cols:
+                v = row.get(key, "")
+                cls = "num" if key.startswith("score_") or key in ["id", "overall_score"] else ""
+                out.write(f"<td class='{cls}'>{esc(v)}</td>")
+            out.write("</tr>")
+        out.write("</table></body></html>")
+
+        content = "\ufeff" + out.getvalue()
+        resp = make_response(content)
+        resp.headers["Content-Type"] = "application/vnd.ms-excel; charset=utf-8"
+        if download:
+            resp.headers["Content-Disposition"] = 'attachment; filename="equipos_analisis.xls"'
+        return resp
+
+    out = io.StringIO()
+    writer = csv.writer(out)
+    header = [
+        "id",
+        "created_at",
+        "so",
+        "cpu",
+        "gpu",
+        "ram",
+        "psu",
+        "almacenamiento_tipo",
+        "almacenamiento_capacidad",
+        "resolucion",
+        "hz",
+        "uso",
+        "source",
+        "ip",
+    ]
+    writer.writerow(header)
+    for r in rows:
+        writer.writerow([r.get(k, "") for k in header])
+    content = "\ufeff" + out.getvalue()
+    resp = make_response(content)
+    resp.headers["Content-Type"] = "text/csv; charset=utf-8"
+    if download:
+        resp.headers["Content-Disposition"] = 'attachment; filename="equipos.csv"'
+    return resp
+
+
+def _is_local_request() -> bool:
+    ip = (request.remote_addr or "").strip()
+    return ip in ["127.0.0.1", "::1"]
+
+
+def _powershell_json(command: str, timeout_s: float = 5.0) -> Optional[dict[str, Any]]:
+    if not command.strip():
+        return None
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    raw = (proc.stdout or "").strip()
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+def _closest_choice(value: int, choices: list[int]) -> int:
+    if not choices:
+        return value
+    best = choices[0]
+    best_d = abs(value - best)
+    for c in choices[1:]:
+        d = abs(value - c)
+        if d < best_d:
+            best = c
+            best_d = d
+    return best
+
+
+def _storage_type_from_disks(disks: Optional[list[dict[str, Any]]]) -> str:
+    disks = disks or []
+    bus = " ".join(str(d.get("bus") or "") for d in disks).lower()
+    model = " ".join(str(d.get("model") or "") for d in disks).lower()
+    media = " ".join(str(d.get("media") or "") for d in disks).lower()
+    if "nvme" in bus or "nvme" in model:
+        return "SSD (NVMe)"
+    if "ssd" in media or "ssd" in model:
+        return "SSD (SATA)"
+    return "HDD (SATA)"
+
+
+def _storage_capacity_choice(size_bytes: Optional[int]) -> str:
+    if not isinstance(size_bytes, int) or size_bytes <= 0:
+        return "Otro"
+    gb = int(round(size_bytes / (1024 ** 3)))
+    if gb < 384:
+        return "256 GB"
+    if gb < 768:
+        return "512 GB"
+    if gb < 1536:
+        return "1 TB"
+    if gb < 3072:
+        return "2 TB"
+    return "4 TB"
+
+
+def _ram_choice(total_bytes: Optional[int]) -> str:
+    if not isinstance(total_bytes, int) or total_bytes <= 0:
+        return "Otro"
+    gb = total_bytes / (1024 ** 3)
+    if gb < 12:
+        return "8 GB"
+    if gb < 24:
+        return "16 GB"
+    if gb < 48:
+        return "32 GB"
+    return "64 GB"
+
+
+def _resolution_choice(w: Optional[int], h: Optional[int]) -> str:
+    if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
+        return "Otro"
+    if w >= 3500 or h >= 2000:
+        return "3840×2160 (4K)"
+    if w >= 2400 or h >= 1300:
+        return "2560×1440 (1440p)"
+    return "1920×1080 (1080p)"
+
+
+def _hz_choice(hz: Optional[int]) -> str:
+    if not isinstance(hz, int) or hz <= 0:
+        return "Otro"
+    choices = [60, 120, 144, 165, 240, 360]
+    c = _closest_choice(hz, choices)
+    return f"{c} Hz"
+
+
+def _map_cpu_to_choice(cpu_name: str) -> tuple[str, str]:
+    raw = (cpu_name or "").strip()
+    if not raw:
+        return ("", "")
+    t = raw.lower()
+    if "intel" in t:
+        if re.search(r"\bi3\b", t):
+            return ("Intel Core i3 (10ª gen o mejor)", "")
+        if re.search(r"\bi5\b", t):
+            return ("Intel Core i5 (10ª gen o mejor)", "")
+        if re.search(r"\bi7\b", t):
+            return ("Intel Core i7 (10ª gen o mejor)", "")
+        if re.search(r"\bi9\b", t):
+            return ("Intel Core i9 (10ª gen o mejor)", "")
+    if "ryzen" in t:
+        if re.search(r"\bryzen\s*3\b", t):
+            return ("AMD Ryzen 3 (3000 o mejor)", "")
+        if re.search(r"\bryzen\s*5\b", t):
+            return ("AMD Ryzen 5 (3000 o mejor)", "")
+        if re.search(r"\bryzen\s*7\b", t):
+            return ("AMD Ryzen 7 (3000 o mejor)", "")
+        if re.search(r"\bryzen\s*9\b", t):
+            return ("AMD Ryzen 9 (3000 o mejor)", "")
+    if "threadripper" in t:
+        return ("AMD Ryzen 9 (3000 o mejor)", "")
+    return ("Otro", raw[:160])
+
+
+def _map_gpu_to_choice(gpu_name: str) -> tuple[str, str]:
+    raw = (gpu_name or "").strip()
+    if not raw:
+        return ("", "")
+    t = raw.lower()
+    if any(x in t for x in ["nvidia", "geforce", "rtx", "gtx"]):
+        m = re.search(r"\b(1[6-9]\d{2}|2\d{3}|3\d{3}|4\d{3})\b", t)
+        if m:
+            n = int(m.group(1))
+            if 4080 <= n <= 4090:
+                return ("NVIDIA RTX 4080/4090", "")
+            if 4060 <= n <= 4070:
+                return ("NVIDIA RTX 4060/4070", "")
+            if 3060 <= n <= 3070:
+                return ("NVIDIA RTX 3060/3070", "")
+            if 2060 <= n <= 2070:
+                return ("NVIDIA RTX 2060/2070", "")
+            if 1650 <= n <= 1660:
+                return ("NVIDIA GTX 1650/1660", "")
+        if "gtx 16" in t:
+            return ("NVIDIA GTX 1650/1660", "")
+        if "rtx 20" in t:
+            return ("NVIDIA RTX 2060/2070", "")
+        if "rtx 30" in t:
+            return ("NVIDIA RTX 3060/3070", "")
+        if "rtx 40" in t:
+            return ("NVIDIA RTX 4060/4070", "")
+    if any(x in t for x in ["amd", "radeon", "rx"]):
+        m = re.search(r"\brx\s*(\d{4})\b", t)
+        if m:
+            n = int(m.group(1))
+            if 7800 <= n <= 7900:
+                return ("AMD RX 7800 XT/7900 XT", "")
+            if 7600 <= n <= 7700:
+                return ("AMD RX 7600/7700 XT", "")
+            if 6700 <= n <= 6750:
+                return ("AMD RX 6700 XT/6750 XT", "")
+            if 6600 <= n <= 6650:
+                return ("AMD RX 6600/6650 XT", "")
+    return ("Otro", raw[:160])
+
+
+def _hw_scan_summary(
+    cpu: str,
+    gpus: list[str],
+    total_ram: Optional[int],
+    os_caption: str,
+    w: Optional[int],
+    h: Optional[int],
+    hz: Optional[int],
+    disks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if cpu:
+        out["cpu"] = cpu[:140]
+    g_list = [g.strip()[:140] for g in (gpus or []) if isinstance(g, str) and g.strip()]
+    if g_list:
+        out["gpus"] = g_list[:3]
+        out["gpu"] = g_list[0]
+    if isinstance(total_ram, int) and total_ram > 0:
+        out["ram_gb"] = int(round(total_ram / (1024 ** 3)))
+    if os_caption:
+        out["os"] = os_caption[:140]
+    if isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0:
+        out["display"] = {"w": w, "h": h, "hz": int(hz) if isinstance(hz, int) and hz > 0 else 0}
+    disks_typed = [d for d in (disks or []) if isinstance(d, dict)]
+    compact_disks: list[dict[str, Any]] = []
+    for d in disks_typed[:3]:
+        size = d.get("size")
+        gb = int(round(size / (1024 ** 3))) if isinstance(size, int) and size > 0 else 0
+        compact_disks.append(
+            {
+                "model": str(d.get("model") or "")[:80],
+                "media": str(d.get("media") or "")[:40],
+                "bus": str(d.get("bus") or "")[:40],
+                "gb": gb,
+            }
+        )
+    if compact_disks:
+        out["disks"] = compact_disks
+    st = _storage_type_from_disks(disks_typed)
+    if st:
+        out["storage_type"] = st
+    return out
+
+
+@app.post("/api/hardware/scan")
+def api_hardware_scan():
+    if not _is_local_request():
+        return jsonify({"ok": False, "error": "Solo disponible en modo local."}), 403
+
+    payload = request.get_json(silent=True) or {}
+    nonce = (payload.get("nonce") or "").strip()
+    if not nonce or nonce != (session.get("hw_scan_nonce") or ""):
+        return jsonify({"ok": False, "error": "Autorización inválida."}), 403
+
+    ps = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
+$gpus = @(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name)
+$ram = (Get-CimInstance Win32_ComputerSystem | Select-Object -ExpandProperty TotalPhysicalMemory)
+$os = (Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption)
+$vc = (Get-CimInstance Win32_VideoController | Select-Object -First 1 CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate)
+$disks = @()
+try {
+  $pds = Get-PhysicalDisk | Select-Object FriendlyName, MediaType, BusType, Size
+  foreach ($d in $pds) {
+    $disks += [pscustomobject]@{ model=$d.FriendlyName; media=$d.MediaType; bus=$d.BusType; size=[int64]$d.Size }
+  }
+} catch {
+  $dds = Get-CimInstance Win32_DiskDrive | Select-Object Model, MediaType, Size
+  foreach ($d in $dds) {
+    $disks += [pscustomobject]@{ model=$d.Model; media=$d.MediaType; bus=''; size=[int64]$d.Size }
+  }
+}
+[pscustomobject]@{
+  cpu=$cpu;
+  gpus=$gpus;
+  ram=[int64]$ram;
+  os=$os;
+  display=[pscustomobject]@{
+    w=$vc.CurrentHorizontalResolution;
+    h=$vc.CurrentVerticalResolution;
+    hz=$vc.CurrentRefreshRate
+  };
+  disks=$disks
+} | ConvertTo-Json -Compress -Depth 6
+"""
+    data = _powershell_json(ps, timeout_s=7.5) or {}
+    cpu = (data.get("cpu") or "").strip() if isinstance(data.get("cpu"), str) else ""
+    gpus = data.get("gpus") if isinstance(data.get("gpus"), list) else []
+    gpu_primary = ""
+    for g in gpus:
+        if isinstance(g, str) and g.strip():
+            gpu_primary = g.strip()
+            break
+    total_ram = data.get("ram") if isinstance(data.get("ram"), int) else None
+    os_caption = (data.get("os") or "").strip() if isinstance(data.get("os"), str) else ""
+    display = data.get("display") if isinstance(data.get("display"), dict) else {}
+    w = display.get("w") if isinstance(display.get("w"), int) else None
+    h = display.get("h") if isinstance(display.get("h"), int) else None
+    hz = display.get("hz") if isinstance(display.get("hz"), int) else None
+    disks = data.get("disks") if isinstance(data.get("disks"), list) else []
+    disks_typed: list[dict[str, Any]] = [d for d in disks if isinstance(d, dict)]
+    best_size = None
+    for d in disks_typed:
+        s = d.get("size")
+        if isinstance(s, int) and s > 0:
+            if best_size is None or s > best_size:
+                best_size = s
+
+    resolved_so = "Otro"
+    so_l = os_caption.lower()
+    if "windows 11" in so_l:
+        resolved_so = "Windows 11"
+    elif "windows 10" in so_l:
+        resolved_so = "Windows 10"
+    elif "ubuntu" in so_l:
+        resolved_so = "Linux (Ubuntu)"
+    elif "arch" in so_l:
+        resolved_so = "Linux (Arch)"
+
+    cpu_choice, cpu_other = _map_cpu_to_choice(cpu)
+    gpu_choice, gpu_other = _map_gpu_to_choice(gpu_primary)
+
+    result = {
+        "ok": True,
+        "detected": {
+            "so": resolved_so,
+            "so_otro": os_caption if resolved_so == "Otro" else "",
+            "cpu": cpu_choice,
+            "cpu_otro": cpu_other,
+            "gpu": gpu_choice,
+            "gpu_otro": gpu_other,
+            "ram": _ram_choice(total_ram),
+            "ram_otro": "",
+            "almacenamiento_tipo": _storage_type_from_disks(disks_typed),
+            "almacenamiento_tipo_otro": "",
+            "almacenamiento_capacidad": _storage_capacity_choice(best_size),
+            "almacenamiento_capacidad_otro": "",
+            "resolucion": _resolution_choice(w, h),
+            "resolucion_otro": "",
+            "hz": _hz_choice(hz),
+            "hz_otro": "",
+        },
+    }
+    result["hardware"] = _hw_scan_summary(cpu, gpus, total_ram, os_caption, w, h, hz, disks_typed)
+
+    try:
+        session["hw_scan_summary"] = dict(result["hardware"])
+    except Exception:
+        pass
+
+    apply_now = bool(payload.get("apply"))
+    if apply_now:
+        team: dict[str, str] = dict(result["detected"])
+        uso = str(payload.get("uso") or "").strip()
+        if uso not in OPTIONS.get("uso", []):
+            uso = "Mixto"
+        psu = str(payload.get("psu") or "").strip()
+        if psu not in OPTIONS.get("psu", []):
+            psu = "Otro"
+        team["uso"] = uso
+        team["psu"] = psu
+        for k in ["so_otro", "cpu_otro", "gpu_otro", "ram_otro", "almacenamiento_tipo_otro", "almacenamiento_capacidad_otro", "resolucion_otro", "hz_otro"]:
+            team.pop(k, None)
+        session["team"] = team
+        try:
+            _db_insert_team(team, source="hw_scan")
+        except Exception:
+            pass
+        result["redirect_url"] = url_for("diagnostico")
+    return jsonify(result)
+
+
+@app.get("/diagnostico")
+def diagnostico():
+    team = session.get("team")
+    if not team:
+        return redirect(url_for("registro"))
+    diagnosis = _compute_diagnosis(team)
+    hw_scan = session.get("hw_scan_summary") if isinstance(session.get("hw_scan_summary"), dict) else None
+    guides = []
+    for rec in diagnosis.get("recommendations", []):
+        guides.append({"componente": rec.get("componente", ""), "steps": _build_guide_steps(rec)})
+    return render_template(
+        "diagnostico.html",
+        team=team,
+        diagnosis=diagnosis,
+        guides=guides,
+        hw_scan=hw_scan,
+    )
+
+
+@app.get("/chat")
+def chat():
+    team = session.get("team")
+    diagnosis = _compute_diagnosis(team) if team else None
+    profile = session.get("chat_profile")
+    ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    focus = ctx.get("focus") if isinstance(ctx, dict) and isinstance(ctx.get("focus"), str) else None
+    actions = _chat_actions("intro", team, diagnosis, profile, focus)
+    return render_template(
+        "chat.html",
+        team=team,
+        diagnosis=diagnosis,
+        chat_intro=_chat_intro(team, diagnosis, profile),
+        chat_actions=actions,
+    )
+
+
+@app.post("/api/chat")
+def api_chat():
+    payload = request.get_json(silent=True) or {}
+    message = (payload.get("message") or "").strip()
+    action_id = (payload.get("action") or "").strip()
+    incoming_ctx = payload.get("context") if isinstance(payload.get("context"), dict) else None
+    team = session.get("team")
+    diagnosis = _compute_diagnosis(team) if team else None
+    history = session.get("chat_history") or []
+    if not isinstance(history, list):
+        history = []
+    profile = session.get("chat_profile")
+
+    if action_id:
+        if action_id.lower() == "reset_chat":
+            session.pop("chat_history", None)
+            session.pop("chat_profile", None)
+            session.pop("chat_ctx", None)
+            answer = _chat_answer("reset", team, diagnosis, [], None)
+            focus = None
+            intent = "reset"
+            actions = _chat_actions(intent, team, diagnosis, None, focus)
+            ctx_payload = _chat_context_payload(team, diagnosis, None, focus, intent)
+            return jsonify({"answer": answer, "answers": _split_response(answer), "actions": actions, "context": ctx_payload, "mcp": {"version": 1, "context": ctx_payload, "actions": actions}})
+
+        mapped = _chat_action_message(action_id)
+        if mapped:
+            message = mapped
+
+    if any(w in (message or "").lower() for w in ["reset", "reiniciar", "borrar chat", "limpiar chat", "clear"]):
+        session.pop("chat_history", None)
+        session.pop("chat_profile", None)
+        session.pop("chat_ctx", None)
+        answer = _chat_answer(message, team, diagnosis, [], None)
+        focus = None
+        intent = "reset"
+        actions = _chat_actions(intent, team, diagnosis, None, focus)
+        ctx_payload = _chat_context_payload(team, diagnosis, None, focus, intent)
+        return jsonify({"answer": answer, "answers": _split_response(answer), "actions": actions, "context": ctx_payload, "mcp": {"version": 1, "context": ctx_payload, "actions": actions}})
+
+    if incoming_ctx and isinstance(incoming_ctx.get("focus"), str) and incoming_ctx.get("focus").strip():
+        session_ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+        session_ctx["focus"] = incoming_ctx.get("focus").strip()[:40]
+        session["chat_ctx"] = session_ctx
+
+    history.append({"role": "user", "text": message})
+    history = [h for h in history if isinstance(h, dict) and isinstance(h.get("role"), str) and isinstance(h.get("text"), str)][-12:]
+    profile = _merge_profile(profile, _extract_profile_updates(message))
+    session["chat_profile"] = profile
+    answer = (
+        _llm_chat_answer(message, team, diagnosis, history, profile)
+        or _ollama_chat_answer(message, team, diagnosis, history, profile)
+        or _chat_answer(message, team, diagnosis, history, profile)
+    )
+    answer = _structured_fallback(answer)
+    history.append({"role": "bot", "text": answer})
+    session["chat_history"] = history[-12:]
+    answers = _split_response(answer)
+    intent = _chat_intent(message)
+    focus = _chat_focus_from_text((message or "").lower()) or _last_user_focus(history) or ""
+    session_ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    if focus:
+        session_ctx["focus"] = focus
+    session_ctx["intent"] = intent
+    session["chat_ctx"] = session_ctx
+    actions = _chat_actions(intent, team, diagnosis, profile, session_ctx.get("focus"))
+    ctx_payload = _chat_context_payload(team, diagnosis, profile, session_ctx.get("focus"), intent)
+    return jsonify(
+        {
+            "answer": answer,
+            "answers": answers,
+            "actions": actions,
+            "context": ctx_payload,
+            "mcp": {"version": 1, "context": ctx_payload, "actions": actions},
+        }
+    )
+
+
+@app.get("/@vite/client")
+def vite_client():
+    return ("", 204)
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
+
