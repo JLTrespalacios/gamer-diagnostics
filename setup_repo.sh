@@ -203,19 +203,9 @@ if ! git config user.email >/dev/null 2>&1; then
   fi
 fi
 
-if git ls-files --error-unmatch "__pycache__" >/dev/null 2>&1; then
-  git rm -r --cached "__pycache__" >/dev/null 2>&1 || true
-fi
-
-tracked_sqlite_files="$(git ls-files '*.sqlite3' '*.db' 2>/dev/null || true)"
-if [[ -n "$tracked_sqlite_files" ]]; then
-  while IFS= read -r file; do
-    [[ -n "$file" ]] || continue
-    git rm --cached "$file" >/dev/null 2>&1 || true
-  done <<< "$tracked_sqlite_files"
-fi
-
 git add -A
+git rm -r --cached --ignore-unmatch "__pycache__" >/dev/null 2>&1 || true
+git rm --cached --ignore-unmatch *.sqlite3 *.db >/dev/null 2>&1 || true
 
 if git diff --cached --quiet; then
   log "ℹ️ No hay cambios pendientes de commit."
