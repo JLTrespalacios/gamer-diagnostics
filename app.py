@@ -2394,6 +2394,10 @@ def api_chat():
 def vite_client():
     return ("", 204)
 
+@app.get("/health")
+def health():
+    return jsonify({"ok": True})
+
 
 if __name__ == "__main__":
     app.run(debug=True)

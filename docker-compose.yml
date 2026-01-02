@@ -1,0 +1,45 @@
+version: "3.9"
+
+services:
+  # -------------------------------------------------
+  # 1️⃣  Aplicación Flask
+  # -------------------------------------------------
+  app:
+    build: .
+    image: gamer-support:latest
+    container_name: gamer_support_app
+    restart: unless-stopped
+    env_file: .env
+    networks:
+      - internal
+    # No exponemos puertos aquí → Caddy se encarga de publicar HTTP/HTTPS
+    # Si quieres probar sin Caddy, descomenta:
+    # ports: ["5000:5000"]
+
+  # -------------------------------------------------
+  # 2️⃣  Reverse‑proxy con HTTPS (Caddy)
+  # -------------------------------------------------
+  proxy:
+    image: caddy:2-alpine
+    container_name: gamer_support_proxy
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

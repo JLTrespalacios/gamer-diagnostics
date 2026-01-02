@@ -1,19 +1,28 @@
+# Python cache / compilados
 __pycache__
 *.pyc
 *.pyo
-venv/
-.venv/
-env/
-*.sqlite3
-*.log
-*.tar
-*.gz
-*.zip
-.DS_Store
-Thumbs.db
+*.pyd
+*.egg-info
+*.dist-info
 
+# Entorno virtual, si lo tienes en el repo (no lo incluimos en la imagen)
+venv
+env
+ENV
+.venv
+
+# Archivos de IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Git
 .git
 .gitignore
 
-.idea/
-.vscode/
+# Otros archivos temporales
+*.log
+*.tmp
+*.bak
