@@ -37,4 +37,5 @@ Este repo se puede desplegar como un servicio web (Flask) en Render o Fly.io.
 ```
 
 Luego abre:
-- http://127.0.0.1:5000/
+-<img width="1920" height="1020" alt="image" src="https://github.com/user-attachments/assets/e862fd10-fd7c-416e-bfeb-a07215c2bca4" />
+
