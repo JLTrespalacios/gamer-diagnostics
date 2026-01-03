@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Optional
+from dataclasses import dataclass, field
 
 from flask import Flask, jsonify, make_response, redirect, render_template, request, session, url_for
 
@@ -94,6 +95,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "register_team": "Registrar equipo",
         "reg_title": "Registro del equipo",
         "reg_sub": "Selecciona valores estándar o usa “Otro” para ingresar tu configuración.",
+        "brand_label": "Marca",
+        "brand_compat": "Compatibilidad de marca",
+        "brand_os": "Sistemas",
+        "brand_device_types": "Tipos de dispositivo",
+        "brand_models": "Modelos",
+        "brand_accessories": "Accesorios",
+        "brand_refs": "Referencias",
         "os_label": "Sistema operativo",
         "os_ph": "Especifica el sistema operativo",
         "usage_label": "Uso principal",
@@ -187,6 +195,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "action_review_temps": "Revisar temperaturas",
         "action_also_stutter": "También tengo stutter/FPS",
         "action_also_restart": "También se apaga/reinicia",
+        "action_optimize_settings": "Optimizar configuración (juego/SO)",
+        "action_streaming_setup": "Configurar streaming (OBS)",
+        "action_monitor_calibration": "Calibrar monitor (Hz/HDR/Sync)",
+        "action_audio_mic": "Audio/Micrófono",
+        "action_security_malware": "Seguridad/anti‑malware",
+        "action_maintenance_cleaning": "Mantenimiento/Limpieza",
+        "action_os_clean_install": "Instalación limpia de SO",
+        "action_storage_migration": "Migrar/clonar sistema a SSD",
+        "action_undervolt_overclock": "Undervolt/Overclock (seguro)",
         "action_msg_show_context": "contexto",
         "action_msg_upgrade_priorities": "qué upgrade me conviene primero",
         "action_msg_symptom_fps": "tengo bajones de fps",
@@ -196,6 +213,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "action_msg_symptom_drivers": "problemas de drivers",
         "action_msg_help": "ayuda",
         "action_msg_reset": "reiniciar chat",
+        "action_msg_optimize_settings": "optimizar configuración",
+        "action_msg_streaming_setup": "configurar streaming",
+        "action_msg_monitor_calibration": "calibrar monitor",
+        "action_msg_audio_mic": "audio o micrófono",
+        "action_msg_security_malware": "seguridad o malware",
+        "action_msg_maintenance_cleaning": "mantenimiento o limpieza",
+        "action_msg_os_clean_install": "instalación limpia del sistema",
+        "action_msg_storage_migration": "migrar o clonar sistema a ssd",
+        "action_msg_undervolt_overclock": "undervolt u overclock",
+        "action_ask_budget": "Tengo presupuesto",
+        "action_ask_country": "¿En qué país comprás?",
+        "action_msg_ask_budget": "mi presupuesto es",
+        "action_msg_ask_country": "estoy en el país",
         "summary_no_diagnosis": "Sin diagnóstico.",
         "summary_state": "Estado: {estado} · {overall}%.",
         "summary_bottlenecks": "Cuellos: {items}",
@@ -280,6 +310,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "register_team": "Register PC",
         "reg_title": "PC registration",
         "reg_sub": "Pick standard values or use “Other” to enter your exact configuration.",
+        "brand_label": "Brand",
+        "brand_compat": "Brand compatibility",
+        "brand_os": "Systems",
+        "brand_device_types": "Device types",
+        "brand_models": "Models",
+        "brand_accessories": "Accessories",
+        "brand_refs": "References",
         "os_label": "Operating system",
         "os_ph": "Specify the operating system",
         "usage_label": "Primary use",
@@ -373,6 +410,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "action_review_temps": "Check temperatures",
         "action_also_stutter": "I also have stutters/FPS",
         "action_also_restart": "It also shuts down/restarts",
+        "action_optimize_settings": "Optimize settings (game/OS)",
+        "action_streaming_setup": "Set up streaming (OBS)",
+        "action_monitor_calibration": "Calibrate monitor (Hz/HDR/Sync)",
+        "action_audio_mic": "Audio/Microphone",
+        "action_security_malware": "Security/anti‑malware",
+        "action_maintenance_cleaning": "Maintenance/Cleaning",
+        "action_os_clean_install": "Clean OS install",
+        "action_storage_migration": "Migrate/clone system to SSD",
+        "action_undervolt_overclock": "Undervolt/Overclock (safe)",
         "action_msg_show_context": "context",
         "action_msg_upgrade_priorities": "what should I upgrade first",
         "action_msg_symptom_fps": "I have FPS drops",
@@ -382,6 +428,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "action_msg_symptom_drivers": "driver issues",
         "action_msg_help": "help",
         "action_msg_reset": "reset chat",
+        "action_msg_optimize_settings": "optimize settings",
+        "action_msg_streaming_setup": "set up streaming",
+        "action_msg_monitor_calibration": "calibrate monitor",
+        "action_msg_audio_mic": "audio or microphone",
+        "action_msg_security_malware": "security or malware",
+        "action_msg_maintenance_cleaning": "maintenance or cleaning",
+        "action_msg_os_clean_install": "clean OS install",
+        "action_msg_storage_migration": "migrate or clone system to ssd",
+        "action_msg_undervolt_overclock": "undervolt or overclock",
+        "action_ask_budget": "I have a budget",
+        "action_ask_country": "Which country are you buying from?",
+        "action_msg_ask_budget": "my budget is",
+        "action_msg_ask_country": "I'm in",
         "summary_no_diagnosis": "No diagnosis.",
         "summary_state": "Status: {estado} · {overall}%.",
         "summary_bottlenecks": "Bottlenecks: {items}",
@@ -451,7 +510,7 @@ def inject_i18n():
     return {"lang": lang, "t": t}
 
 OPTIONS: dict[str, list[str]] = {
-    "so": ["Windows 11", "Windows 10", "Linux (Ubuntu)", "Linux (Arch)", "Otro"],
+    "so": ["macOS", "Windows 11", "Windows 10", "Linux (Ubuntu)", "Linux (Arch)", "Otro"],
     "cpu": [
         "Intel Core i3 (10ª gen o mejor)",
         "Intel Core i5 (10ª gen o mejor)",
@@ -490,6 +549,270 @@ OPTIONS: dict[str, list[str]] = {
         "Otro",
     ],
 }
+
+BRAND_CATALOG: list[dict[str, Any]] = [
+    {
+        "nombre": "Apple",
+        "sistemasOperativos": ["macOS"],
+        "tiposDispositivo": ["Laptop", "Desktop"],
+        "modelos": [
+            "MacBook Air M2",
+            "MacBook Pro 14‑inch M2‑Pro",
+            "MacBook Pro 16‑inch M2‑Max",
+            "iMac 24‑inch M1",
+            "Mac Mini M2",
+        ],
+        "accesorios": [
+            "Magic Mouse",
+            "Magic Keyboard",
+            "AirPods Pro",
+            "Magic Trackpad",
+            "Apple TV 4K (para juegos Apple Arcade)",
+        ],
+        "referencias": ["Apple Store", "Apple Support", "Apple Arcade"],
+    },
+    {
+        "nombre": "HP",
+        "sistemasOperativos": ["Windows", "Linux"],
+        "tiposDispositivo": ["Desktop", "Laptop", "Mini‑PC"],
+        "modelos": [
+            "HP Omen 16‑inch (RTX 4090)",
+            "HP Omen 45L Desktop",
+            "HP Victus 16‑inch (RTX 4070)",
+            "HP Pavilion Gaming 15 (Ryzen 7)",
+            "HP EliteDesk 800 G6 Mini",
+        ],
+        "accesorios": [
+            "HP OMEN 300 Gaming Mouse",
+            "OMEN 7.0 Mechanical Keyboard",
+            "HP X4000b Wireless Mouse",
+            "HP X2500 Gaming Headset",
+        ],
+        "referencias": ["HP Store", "HP Support", "HP Omen Community"],
+    },
+    {
+        "nombre": "ASUS ROG",
+        "sistemasOperativos": ["Windows"],
+        "tiposDispositivo": ["Desktop", "Laptop", "Mini‑PC"],
+        "modelos": [
+            "ROG Strix Scar 18 (RTX 4090)",
+            "ROG Zephyrus G18 (RTX 4080)",
+            "ROG Flow X13 (RTX 4050)",
+            "ROG Strix G35DX (Desktop)",
+            "ROG Ally Portable Gaming Hand‑Held (Windows)",
+        ],
+        "accesorios": [
+            "ROG Chakram Pro Mouse",
+            "ROG Strix Scope TKL Keyboard",
+            "ROG Delta S Headset",
+            "ROG Kunai 3 Controller",
+        ],
+        "referencias": ["ASUS ROG Store", "ROG Forum", "ROG Support"],
+    },
+    {
+        "nombre": "MSI Gaming",
+        "sistemasOperativos": ["Windows"],
+        "tiposDispositivo": ["Desktop", "Laptop", "Mini‑PC"],
+        "modelos": [
+            "MSI Raider GE78 (RTX 4090)",
+            "MSI Stealth 15M (RTX 4070)",
+            "MSI Summit E13 (AMD Ryzen 9 7950X)",
+            "MSI Vector GP (Mini‑PC)",
+        ],
+        "accesorios": [
+            "MSI Clutch Pro Mouse",
+            "MSI GK70 Keyboard",
+            "MSI Imposter GX71 Headset",
+            "MSI DragonForm Gaming Chair",
+        ],
+        "referencias": ["MSI Store", "MSI Community", "MSI Support"],
+    },
+    {
+        "nombre": "Alienware",
+        "sistemasOperativos": ["Windows"],
+        "tiposDispositivo": ["Desktop", "Laptop"],
+        "modelos": [
+            "Alienware Aurora R15 (RTX 4090)",
+            "Alienware m18 (RTX 4080)",
+            "Alienware x15 R2 (RTX 4070)",
+            "Alienware Area‑51m (Desktop)",
+        ],
+        "accesorios": [
+            "Alienware AW510K Mechanical Keyboard",
+            "Alienware 51 Wired Mouse",
+            "Alienware AW720H Headset",
+            "Alienware Gaming Monitor 34‑inch 144 Hz",
+        ],
+        "referencias": ["Dell Store", "Alienware Support", "Alienware Community"],
+    },
+    {
+        "nombre": "Acer Predator",
+        "sistemasOperativos": ["Windows"],
+        "tiposDispositivo": ["Desktop", "Laptop"],
+        "modelos": [
+            "Predator Orion 5000 (RTX 4090)",
+            "Predator Helios 300 (RTX 4070)",
+            "Predator Triton 500 (RTX 4080)",
+            "Predator X34 (34‑inch 144 Hz)",
+        ],
+        "accesorios": [
+            "Predator Cestus Pro Mouse",
+            "Predator KILL Keyboard",
+            "Predator THR 900 Gaming Headset",
+            "Predator Gaming Chair",
+        ],
+        "referencias": ["Acer Store", "Predator Community", "Acer Support"],
+    },
+    {
+        "nombre": "Lenovo Legion",
+        "sistemasOperativos": ["Windows"],
+        "tiposDispositivo": ["Desktop", "Laptop"],
+        "modelos": [
+            "Legion 7i (RTX 4090)",
+            "Legion 5 Pro (AMD 5600H + RTX 3060)",
+            "Legion Tower 7i (Desktop)",
+            "Legion Slim 7 (RTX 3070)",
+        ],
+        "accesorios": [
+            "Legion TrueStrike Keyboard",
+            "Legion Recon Gaming Mouse",
+            "Legion H500 Headset",
+            "Legion 5i Monitor 165 Hz",
+        ],
+        "referencias": ["Lenovo Store", "Legion Forum", "Lenovo Support"],
+    },
+    {
+        "nombre": "Gigabyte AORUS",
+        "sistemasOperativos": ["Windows"],
+        "tiposDispositivo": ["Desktop", "Laptop"],
+        "modelos": [
+            "AORUS 17X (RTX 4090)",
+            "AORUS 15G (RTX 4080)",
+            "AORUS 7090 (Desktop, RTX 4090)",
+            "AORUS 34‑inch Curved Gaming Monitor",
+        ],
+        "accesorios": ["AORUS GK200 Keyboard", "AORUS F8 Mouse", "AORUS H2 Headset"],
+        "referencias": ["Gigabyte Store", "AORUS Community", "Gigabyte Support"],
+    },
+    {
+        "nombre": "Razer Blade",
+        "sistemasOperativos": ["Windows"],
+        "tiposDispositivo": ["Laptop", "Desktop (Razer Blade Desktop)"],
+        "modelos": [
+            "Razer Blade 18 (RTX 4090)",
+            "Razer Blade 16 (RTX 4080)",
+            "Razer Blade 14 (AMD Ryzen 9 + RTX 4060)",
+        ],
+        "accesorios": [
+            "Razer BlackWidow V3 Pro Keyboard",
+            "Razer Viper Ultimate Mouse",
+            "Razer Kraken X Headset",
+            "Razer Basilisk X HyperSpeed",
+        ],
+        "referencias": ["Razer Store", "Razer Support", "Razer Community"],
+    },
+    {
+        "nombre": "Corsair One",
+        "sistemasOperativos": ["Windows", "Linux"],
+        "tiposDispositivo": ["Mini‑PC", "Desktop"],
+        "modelos": [
+            "Corsair One i300 (RTX 4090)",
+            "Corsair One i200 (RTX 4080)",
+        ],
+        "accesorios": [
+            "Corsair iCUE Keyboard",
+            "Corsair M65 RGB Elite Mouse",
+            "Corsair Virtuoso RGB Wireless Headset",
+        ],
+        "referencias": ["Corsair Store", "Corsair Support", "Corsair Community"],
+    },
+    {
+        "nombre": "Nvidia",
+        "sistemasOperativos": ["Windows", "Linux"],
+        "tiposDispositivo": ["GPU"],
+        "modelos": [
+            "GeForce RTX 4090 Founders Edition",
+            "GeForce RTX 4080",
+            "GeForce RTX 4070 Ti",
+        ],
+        "accesorios": ["Nvidia Reflex Low‑Latency Kit", "Nvidia Broadcast Software"],
+        "referencias": ["Nvidia Store", "Nvidia Support", "Nvidia Community"],
+    },
+    {
+        "nombre": "AMD",
+        "sistemasOperativos": ["Windows", "Linux"],
+        "tiposDispositivo": ["GPU", "CPU"],
+        "modelos": [
+            "Radeon RX 7900 XT",
+            "Radeon RX 7900 XTX",
+            "Ryzen 9 7950X",
+            "Ryzen 7 7700X",
+        ],
+        "accesorios": ["AMD Radeon Software", "AMD Link App"],
+        "referencias": ["AMD Store", "AMD Support", "AMD Community"],
+    },
+    {
+        "nombre": "PlayStation",
+        "sistemasOperativos": ["PlayStation‑OS"],
+        "tiposDispositivo": ["Consola"],
+        "modelos": [
+            "PlayStation 5",
+            "PlayStation 5 Digital‑Edition",
+            "PlayStation 5 Pro (rumorado 2024)",
+        ],
+        "accesorios": [
+            "DualSense Wireless Controller",
+            "DualSense Edge Pro",
+            "PlayStation VR2",
+            "Pulse 3D Headset",
+        ],
+        "referencias": ["PlayStation Store", "PlayStation Support", "PlayStation Community"],
+    },
+    {
+        "nombre": "Xbox",
+        "sistemasOperativos": ["Xbox‑OS"],
+        "tiposDispositivo": ["Consola"],
+        "modelos": ["Xbox Series X", "Xbox Series S", "Xbox Series X 2024 Refresh"],
+        "accesorios": [
+            "Xbox Wireless Controller",
+            "Xbox Elite Series 2",
+            "Xbox Game Pass Subscription",
+            "Xbox Wireless Headset",
+        ],
+        "referencias": ["Microsoft Store", "Xbox Support", "Xbox Community"],
+    },
+    {
+        "nombre": "Nintendo",
+        "sistemasOperativos": ["Nintendo‑OS"],
+        "tiposDispositivo": ["Consola", "Hand‑Held"],
+        "modelos": ["Nintendo Switch OLED", "Nintendo Switch Lite"],
+        "accesorios": [
+            "Nintendo Switch Pro Controller",
+            "Nintendo Joy‑Cons",
+            "Nintendo Labo Kit",
+        ],
+        "referencias": ["Nintendo Store", "Nintendo Support", "Nintendo Community"],
+    },
+    {
+        "nombre": "Meta",
+        "sistemasOperativos": ["Android‑based (Quest)"],
+        "tiposDispositivo": ["VR‑Headset"],
+        "modelos": ["Meta Quest 3", "Meta Quest 2 (2022)"],
+        "accesorios": ["Meta Touch Controllers", "Meta Elite Strap", "Meta VR Backpack"],
+        "referencias": ["Meta Store", "Meta Support", "Meta Community"],
+    },
+    {
+        "nombre": "Valve",
+        "sistemasOperativos": ["SteamOS"],
+        "tiposDispositivo": ["VR‑Headset"],
+        "modelos": ["Valve Index"],
+        "accesorios": ["Index Controllers (Knuckles)", "Index Base Stations", "Index Audio Strap"],
+        "referencias": ["Valve Store", "Valve Support", "Valve Community"],
+    },
+]
+
+def _brand_names() -> list[str]:
+    return [str(b.get("nombre") or "") for b in BRAND_CATALOG]
 
 
 def _db_path() -> str:
@@ -645,8 +968,30 @@ def _tier_from_choice(choice: str, tiers: dict[str, int], default: int = 3) -> i
 
 
 def _team_from_form(form: Any) -> dict[str, str]:
+    def _multi(name: str) -> list[str]:
+        try:
+            vals = form.getlist(name)
+        except Exception:
+            v = form.get(name)
+            vals = [v] if v else []
+        return [str(x).strip() for x in vals if str(x).strip()]
+    so = _resolve_other(form.get("so"), form.get("so_otro"))
+    marca = _resolve_other(form.get("marca"), form.get("marca_otro"))
+    tipo = _resolve_other(form.get("tipo_dispositivo"), form.get("tipo_dispositivo_otro"))
+    modelo = _resolve_other(form.get("modelo"), form.get("modelo_otro"))
+    acc_list = _multi("accesorios")
+    acc_other = (form.get("accesorios_otro") or "").strip()
+    acc_list = [a for a in acc_list if a.lower() != "otro"]
+    if acc_other:
+        acc_list.append(acc_other)
+    accesorio = acc_list[0] if acc_list else _resolve_other(form.get("accesorio"), form.get("accesorio_otro"))
     return {
-        "so": _resolve_other(form.get("so"), form.get("so_otro")),
+        "so": so,
+        "marca": marca,
+        "tipo_dispositivo": tipo,
+        "modelo": modelo,
+        "accesorio": accesorio,
+        "accesorios": ", ".join(acc_list),
         "cpu": _resolve_other(form.get("cpu"), form.get("cpu_otro")),
         "gpu": _resolve_other(form.get("gpu"), form.get("gpu_otro")),
         "ram": _resolve_other(form.get("ram"), form.get("ram_otro")),
@@ -1040,6 +1385,16 @@ def _chat_focus_from_text(t: str) -> Optional[str]:
         ("stability", ["crash", "cuelga", "reinicia", "reinicio", "pantallazo", "bsod", "error"]),
         ("upgrade", ["upgrade", "mejorar", "mejora", "actualizar", "cambiar", "comprar"]),
         ("install", ["instalar", "instalacion", "instalación", "montar", "armar"]),
+        ("settings", ["config", "ajustes", "settings", "optimizar", "optimization"]),
+        ("streaming", ["stream", "obs", "twitch", "youtube", "grabacion", "grabación", "captura"]),
+        ("monitor", ["monitor", "calibracion", "calibración", "hdr", "freesync", "gsync", "color"]),
+        ("audio", ["audio", "mic", "microfono", "micrófono", "headset", "sonido"]),
+        ("peripherals", ["perifericos", "periféricos", "mouse", "teclado", "gamepad", "control"]),
+        ("os_install", ["instalacion limpia", "instalación limpia", "clean install", "reinstalar", "formatear"]),
+        ("migration", ["migrar", "migración", "clonar", "clonación", "mover sistema", "mover so"]),
+        ("security", ["virus", "malware", "seguridad", "proteccion", "protección", "antivirus"]),
+        ("maintenance", ["limpieza", "mantenimiento", "polvo"]),
+        ("undervolt", ["undervolt", "overclock", "oc", "uv"]),
     ]
     for key, words in keys:
         if any(w in t for w in words):
@@ -1137,6 +1492,17 @@ def _chat_action_message(action_id: str) -> Optional[str]:
         "symptom_drivers": "action_msg_symptom_drivers",
         "help": "action_msg_help",
         "reset_chat": "action_msg_reset",
+        "optimize_settings": "action_msg_optimize_settings",
+        "streaming_setup": "action_msg_streaming_setup",
+        "monitor_calibration": "action_msg_monitor_calibration",
+        "audio_mic": "action_msg_audio_mic",
+        "security_malware": "action_msg_security_malware",
+        "maintenance_cleaning": "action_msg_maintenance_cleaning",
+        "os_clean_install": "action_msg_os_clean_install",
+        "storage_migration": "action_msg_storage_migration",
+        "undervolt_overclock": "action_msg_undervolt_overclock",
+        "ask_budget": "action_msg_ask_budget",
+        "ask_country": "action_msg_ask_country",
     }
     action_norm = (action_id or "").strip().lower()
     key = mapping.get(action_norm)
@@ -1150,6 +1516,7 @@ def _chat_context_payload(
     focus: Optional[str],
     intent: str,
 ) -> dict[str, Any]:
+    from flask import session
     game = ""
     objective = ""
     if isinstance(profile, dict):
@@ -1171,6 +1538,20 @@ def _chat_context_payload(
         ctx["estado"] = estado
     if overall is not None:
         ctx["overall"] = overall
+    session_ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    vars_map: dict[str, str] = {}
+    incoming_vars = session_ctx.get("variables")
+    if isinstance(incoming_vars, dict):
+        for k, v in incoming_vars.items():
+            if isinstance(k, str) and isinstance(v, str):
+                ks = k.strip()[:48]
+                vs = v.strip()[:160]
+                if ks and vs:
+                    vars_map[ks] = vs
+    ctx["variables"] = vars_map
+    estado_sesion = session_ctx.get("estado_sesion")
+    ctx["estado_sesion"] = (estado_sesion if isinstance(estado_sesion, str) and estado_sesion.strip() else "activo")
+    ctx["ultimo_intento"] = intent or (session_ctx.get("intent") if isinstance(session_ctx.get("intent"), str) else "") or ""
     return ctx
 
 
@@ -1196,6 +1577,15 @@ def _chat_actions(
                 {"id": "symptom_stability", "label": _t_lang(lang, "action_symptom_stability"), "type": "postback"},
                 {"id": "symptom_network", "label": _t_lang(lang, "action_symptom_network"), "type": "postback"},
                 {"id": "symptom_drivers", "label": _t_lang(lang, "action_symptom_drivers"), "type": "postback"},
+                {"id": "optimize_settings", "label": _t_lang(lang, "action_optimize_settings"), "type": "postback"},
+                {"id": "streaming_setup", "label": _t_lang(lang, "action_streaming_setup"), "type": "postback"},
+                {"id": "monitor_calibration", "label": _t_lang(lang, "action_monitor_calibration"), "type": "postback"},
+                {"id": "audio_mic", "label": _t_lang(lang, "action_audio_mic"), "type": "postback"},
+                {"id": "security_malware", "label": _t_lang(lang, "action_security_malware"), "type": "postback"},
+                {"id": "maintenance_cleaning", "label": _t_lang(lang, "action_maintenance_cleaning"), "type": "postback"},
+                {"id": "os_clean_install", "label": _t_lang(lang, "action_os_clean_install"), "type": "postback"},
+                {"id": "storage_migration", "label": _t_lang(lang, "action_storage_migration"), "type": "postback"},
+                {"id": "undervolt_overclock", "label": _t_lang(lang, "action_undervolt_overclock"), "type": "postback"},
             ]
         )
         if team:
@@ -1216,6 +1606,13 @@ def _chat_actions(
             actions.append(
                 {"id": "symptom_stability", "label": _t_lang(lang, "action_also_restart"), "type": "postback"}
             )
+        elif focus == "upgrade":
+            actions.extend(
+                [
+                    {"id": "ask_budget", "label": _t_lang(lang, "action_ask_budget"), "type": "postback"},
+                    {"id": "ask_country", "label": _t_lang(lang, "action_ask_country"), "type": "postback"},
+                ]
+            )
 
     actions.append({"id": "reset_chat", "label": _t_lang(lang, "action_reset_chat"), "type": "postback"})
 
@@ -1229,7 +1626,7 @@ def _chat_actions(
             continue
         seen.add(a_id)
         deduped.append(a)
-        if len(deduped) >= 6:
+        if len(deduped) >= 8:
             break
     return deduped
 
@@ -1411,6 +1808,146 @@ def _chat_answer(
             "Preguntas\n"
             "1) ¿Windows 10/11 u otro?\n"
             "2) ¿Empezó tras actualizar drivers?"
+        )
+
+    if focus == "settings":
+        return (
+            "Optimización de configuración (juego/SO)\n\n"
+            "Diagnóstico\n"
+            "Ajustes desordenados impactan FPS, estabilidad y respuesta.\n\n"
+            "Qué hacer\n"
+            "1) En juego: limita FPS a tu Hz, baja sombras/pos‑procesado y texturas 1 nivel.\n"
+            "2) En SO: desactiva apps en segundo plano y overlays; modo alto rendimiento.\n"
+            "3) Revisa resolución y V‑Sync/G‑Sync/Freesync según tu monitor.\n\n"
+            "Preguntas\n"
+            "1) ¿Juego/app principal?\n"
+            "2) ¿Resolución/Hz y objetivos (FPS/calidad)?"
+        )
+
+    if focus == "streaming":
+        return (
+            "Streaming (OBS)\n\n"
+            "Diagnóstico\n"
+            "La captura y codificación comparten recursos con juego/CPU/GPU.\n\n"
+            "Qué hacer\n"
+            "1) Si tienes GPU NVIDIA: NVENC (CBR, 6000‑8000 kbps 1080p60) y perfiles adecuados.\n"
+            "2) Si CPU fuerte: x264 veryfast/superfast y baja cargas pesadas.\n"
+            "3) Escena simple y fuentes optimizadas; cierra apps extra.\n\n"
+            "Preguntas\n"
+            "1) ¿Plataforma (Twitch/YouTube) y resolución objetivo?\n"
+            "2) ¿GPU/CPU y bitrate actual?"
+        )
+
+    if focus == "monitor":
+        return (
+            "Monitor/Calibración\n\n"
+            "Diagnóstico\n"
+            "Configurar Hz/HDR/Sync mejora fluidez y calidad real.\n\n"
+            "Qué hacer\n"
+            "1) En SO: establece Hz nativo (120/144/165/240) y resolución correcta.\n"
+            "2) Si HDR: activa solo si el panel lo hace bien; calibra brillo/contraste.\n"
+            "3) Activa G‑Sync/Freesync si corresponde y usa V‑Sync con límite de FPS.\n\n"
+            "Preguntas\n"
+            "1) ¿Modelo de monitor y Hz?\n"
+            "2) ¿HDR/G‑Sync/Freesync habilitado?"
+        )
+
+    if focus == "audio":
+        return (
+            "Audio/Micrófono\n\n"
+            "Diagnóstico\n"
+            "Drivers/mixers/latencias causan cortes o mala captura.\n\n"
+            "Qué hacer\n"
+            "1) Reinstala/actualiza drivers de audio; desactiva mejoras.\n"
+            "2) Configura tasa 48 kHz en mic y desactiva exclusividad.\n"
+            "3) En OBS: filtro de ganancia/compresor/limitador básico.\n\n"
+            "Preguntas\n"
+            "1) ¿Headset USB o jack 3.5?\n"
+            "2) ¿App con problemas (Discord/OBS/Juego)?"
+        )
+
+    if focus == "peripherals":
+        return (
+            "Periféricos (mouse/teclado/control)\n\n"
+            "Diagnóstico\n"
+            "Configuraciones y polling afectan precisión/latencia.\n\n"
+            "Qué hacer\n"
+            "1) Mouse: DPI realista (800‑1600) y polling 1000 Hz si soporta.\n"
+            "2) Teclado: desinstala software pesado que añada overlays.\n"
+            "3) Control: desactiva duplicados (Steam Input vs sistema).\n\n"
+            "Preguntas\n"
+            "1) ¿Modelo(s) y software en uso?\n"
+            "2) ¿Problema es latencia o compatibilidad?"
+        )
+
+    if focus == "os_install":
+        return (
+            "Instalación limpia de SO\n\n"
+            "Diagnóstico\n"
+            "Un sistema ‘limpio’ reduce conflictos y residuos de drivers.\n\n"
+            "Qué hacer\n"
+            "1) Respaldos y USB de instalación; borra particiones viejas.\n"
+            "2) Instala drivers de chipset, red y GPU en ese orden.\n"
+            "3) Ajusta energía y desactiva apps innecesarias.\n\n"
+            "Preguntas\n"
+            "1) ¿Windows 10/11, Linux o macOS?\n"
+            "2) ¿Necesitas mantener programas/datos?"
+        )
+
+    if focus == "migration":
+        return (
+            "Migración/Clonado a SSD\n\n"
+            "Diagnóstico\n"
+            "Mover el SO a SSD mejora carga y respuesta.\n\n"
+            "Qué hacer\n"
+            "1) Si hay NVMe: úsalo; si no, SSD SATA.\n"
+            "2) Clona con herramienta fiable (Macrium/Clonezilla) o reinstala limpio.\n"
+            "3) Ajusta orden de arranque y verifica TRIM activo.\n\n"
+            "Preguntas\n"
+            "1) ¿Tipo de SSD (NVMe/SATA) y capacidad?\n"
+            "2) ¿Prefieres clonar o reinstalar?"
+        )
+
+    if focus == "security":
+        return (
+            "Seguridad/Anti‑malware\n\n"
+            "Diagnóstico\n"
+            "Malware afecta rendimiento/red/estabilidad.\n\n"
+            "Qué hacer\n"
+            "1) Escaneo con Antivirus y herramienta anti‑malware confiable.\n"
+            "2) Revisa arranque/servicios y desinstala adware.\n"
+            "3) Actualiza SO y navegadores; evita extensiones sospechosas.\n\n"
+            "Preguntas\n"
+            "1) ¿Qué síntomas (pop‑ups, CPU alta, red saturada)?\n"
+            "2) ¿Antivirus actual y última actualización?"
+        )
+
+    if focus == "maintenance":
+        return (
+            "Mantenimiento/Limpieza\n\n"
+            "Diagnóstico\n"
+            "Polvo y flujo de aire deficiente elevan temperaturas y ruido.\n\n"
+            "Qué hacer\n"
+            "1) Limpia polvo; revisa ventiladores y orientación.\n"
+            "2) Organiza cables; mejora entrada/salida de aire.\n"
+            "3) Si persiste: pasta térmica nueva.\n\n"
+            "Preguntas\n"
+            "1) ¿Gabinete/modelo y ventiladores instalados?\n"
+            "2) ¿Temperaturas actuales en carga?"
+        )
+
+    if focus == "undervolt":
+        return (
+            "Undervolt/Overclock (seguro)\n\n"
+            "Diagnóstico\n"
+            "Ajustes mal hechos causan inestabilidad.\n\n"
+            "Qué hacer\n"
+            "1) GPU: prueba undervolt moderado con perfiles; valida estabilidad.\n"
+            "2) CPU: no exceder voltajes seguros; monitorea temperaturas.\n"
+            "3) Siempre con pruebas (bench/juego) y pasos pequeños.\n\n"
+            "Preguntas\n"
+            "1) ¿Modelo exacto de GPU/CPU?\n"
+            "2) ¿Objetivo (silencio/FPS/temperatura)?"
         )
 
     if focus == "ram":
@@ -1625,7 +2162,7 @@ def _llm_messages(
     msgs: list[dict[str, str]] = [
         {"role": "system", "content": f"{role}\n{style}\n{safety}\n\nContexto:\n{context}"},
     ]
-    for item in (history or [])[-10:]:
+    for item in (history or [])[-5:]:
         r = item.get("role")
         txt = item.get("text") or ""
         if r == "user":
@@ -1732,7 +2269,7 @@ def _ollama_chat_answer(
         "stream": False,
         "options": {"temperature": 0.7},
     }
-    data = _http_post_json(url, payload, timeout_s=12.0)
+    data = _http_post_json(url, payload, timeout_s=_ollama_timeout_s())
     if not data:
         return None
     msg = data.get("message") or {}
@@ -1751,11 +2288,318 @@ def _structured_fallback(text: str) -> str:
     return normalized
 
 
+def _fact_check_enabled() -> bool:
+    if _fast_mode_enabled():
+        return False
+    raw = (os.environ.get("CHAT_FACT_CHECK") or "").strip().lower()
+    if raw in ["0", "false", "no"]:
+        return False
+    return True
+
+
+def _aux_preprocess(text: str) -> list[str]:
+    t = (text or "").strip().lower()
+    t = re.sub(r"[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9\s]", " ", t)
+    toks = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]+", t)
+    return toks[:200]
+
+def _fast_mode_enabled() -> bool:
+    ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    v = ctx.get("fast_mode")
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        raw_s = v.strip().lower()
+        if raw_s in ["1", "true", "yes", "on"]:
+            return True
+        if raw_s in ["0", "false", "no", "off"]:
+            return False
+    raw = (os.environ.get("CHAT_FAST_MODE") or os.environ.get("CHAT_FAST") or "").strip().lower()
+    return raw not in ["0", "false", "no", "off"]
+
+def _ollama_timeout_s() -> float:
+    return 3.0 if _fast_mode_enabled() else 12.0
+
+def _should_use_llm(intent: str) -> bool:
+    if _fast_mode_enabled():
+        return False
+    return intent in ["other", "consulta_hardware", "consulta_software"]
+
+
+def _aux_intent_and_entities(text: str) -> tuple[str, dict[str, str]]:
+    toks = _aux_preprocess(text)
+    low = " ".join(toks)
+    intent = "general"
+    if _is_greeting(re.sub(r"\s+", " ", low).strip()):
+        intent = "saludo"
+    elif any(w in low for w in ["adios", "adiós", "chau", "chao", "hasta luego", "bye"]):
+        intent = "despedida"
+    else:
+        hw_words = ["gpu", "rtx", "gtx", "radeon", "rx", "cpu", "ryzen", "intel", "i5", "i7", "i9", "ram", "ssd", "nvme", "hdd", "sata", "psu", "fuente", "fps", "temperatura", "ping"]
+        sw_words = ["windows", "linux", "ubuntu", "arch", "macos", "driver", "drivers", "software", "instalar", "actualizar"]
+        if any(w in low for w in hw_words):
+            intent = "consulta_hardware"
+        elif any(w in low for w in sw_words):
+            intent = "consulta_software"
+    entities: dict[str, str] = {}
+    if "windows 11" in low:
+        entities["os"] = "Windows 11"
+    elif "windows 10" in low:
+        entities["os"] = "Windows 10"
+    elif "macos" in low:
+        entities["os"] = "macOS"
+    elif "ubuntu" in low:
+        entities["os"] = "Linux (Ubuntu)"
+    elif "arch" in low or "linux" in low:
+        entities["os"] = "Linux (Arch)"
+    if any(w in low for w in ["rtx 4090", "4090"]):
+        entities["gpu"] = "NVIDIA RTX 4090"
+    elif any(w in low for w in ["rtx 4080", "4080"]):
+        entities["gpu"] = "NVIDIA RTX 4080"
+    elif any(w in low for w in ["rtx 4070", "4070"]):
+        entities["gpu"] = "NVIDIA RTX 4070"
+    elif "radeon" in low or "rx" in low:
+        entities["gpu"] = "AMD Radeon"
+    if "ryzen 9" in low:
+        entities["cpu"] = "AMD Ryzen 9"
+    elif "ryzen 7" in low:
+        entities["cpu"] = "AMD Ryzen 7"
+    elif "intel i9" in low or "i9" in low:
+        entities["cpu"] = "Intel Core i9"
+    elif "intel i7" in low or "i7" in low:
+        entities["cpu"] = "Intel Core i7"
+    elif "intel i5" in low or "i5" in low:
+        entities["cpu"] = "Intel Core i5"
+    if "precio" in low or "presupuesto" in low:
+        entities["precio"] = "consultar"
+    if "comparar" in low or "comparación" in low or "comparacion" in low:
+        entities["comparar"] = "sí"
+    if "fps" in low:
+        entities["objetivo"] = "FPS/fluidez"
+    if "ping" in low or "latencia" in low:
+        entities["objetivo"] = "Red/ping"
+    return intent, {k: v for k, v in entities.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def _aux_consultar_kb(intent: str, entidades: dict[str, str], team: Optional[dict[str, str]], diagnosis: Optional[dict[str, Any]]) -> str:
+    if intent == "consulta_hardware":
+        bits = []
+        if team:
+            bits.append(_team_line(team))
+        if diagnosis:
+            bits.append(_diagnosis_summary(diagnosis))
+        kb = _kb_get("hardware")
+        for k in ["gpu", "cpu", "ram", "os"]:
+            v = entidades.get(k)
+            ref = _kb_search_text(kb, v or "")
+            if ref:
+                bits.append(ref)
+        return "\n".join([b for b in bits if b])
+    if intent == "consulta_software":
+        os_sel = entidades.get("os", "")
+        base = f"SO identificado: {os_sel}. Prioriza drivers actualizados y estabilidad del sistema." if os_sel else "SO no especificado. Revisa versión, updates y drivers."
+        kb = _kb_get("software")
+        ref = _kb_search_text(kb, os_sel or "")
+        return base + (("\n" + ref) if ref else "")
+    kb = _kb_get("general")
+    ref = ""
+    for v in entidades.values():
+        ref = _kb_search_text(kb, v or "")
+        if ref:
+            break
+    return ref
+
+
+def _aux_generate_response_llm(pregunta: str, contexto_hist: list[dict[str, str]], kb_text: str) -> Optional[str]:
+    last_msgs = []
+    for m in (contexto_hist or [])[-5:]:
+        role = m.get("role")
+        text = (m.get("text") or "").strip()
+        if role in ["user", "bot", "assistant"] and text:
+            last_msgs.append(f"{'usuario' if role=='user' else 'bot'}: {text}")
+    prompt = []
+    prompt.append("Eres un ingeniero de sistemas con más de 20 años de experiencia.")
+    prompt.append("Responde de forma clara, precisa y basada en hechos.")
+    if last_msgs:
+        prompt.append("Conversación previa:")
+        prompt.extend(last_msgs)
+    if kb_text.strip():
+        prompt.append("Datos relevantes:")
+        prompt.append(kb_text.strip())
+    prompt.append(f"Usuario pregunta: {pregunta.strip()}")
+    prompt.append("Respuesta:")
+    client = _llm_client()
+    if client:
+        try:
+            resp = client.chat.completions.create(
+                model=_llm_model_name(),
+                messages=[{"role": "system", "content": "\n".join(prompt[:-2])}, {"role": "user", "content": prompt[-2] + "\n" + prompt[-1]}],
+                temperature=0.7,
+            )
+            text = (resp.choices[0].message.content or "").strip()
+            return text or None
+        except Exception:
+            pass
+    try:
+        data = _http_post_json(
+            f"{_ollama_base_url()}/api/chat",
+            {"model": _ollama_model_name(), "messages": [{"role": "system", "content": "\n".join(prompt[:-2])}, {"role": "user", "content": prompt[-2] + "\n" + prompt[-1]}], "stream": False, "options": {"temperature": 0.7}},
+            timeout_s=_ollama_timeout_s(),
+        )
+        msg = data.get("message") if isinstance(data, dict) else {}
+        content = (msg.get("content") or "").strip() if isinstance(msg, dict) else ""
+        return content or None
+    except Exception:
+        return None
+
+
+def _aux_fact_check(text: str) -> bool:
+    t = (text or "").lower()
+    if not t.strip():
+        return False
+    return True
+
+
+def _chat_log_write(user_text: str, bot_text: str) -> None:
+    try:
+        ts = datetime.now(timezone.utc).isoformat()
+        lines = [
+            f"[{ts}] USUARIO: {(user_text or '').strip()}\n",
+            f"[{ts}] BOT   : {(bot_text or '').strip()}\n",
+        ]
+        p = os.path.join(os.path.dirname(__file__), "chat_log.txt")
+        with open(p, "a", encoding="utf-8") as f:
+            f.writelines(lines)
+    except Exception:
+        pass
+
+
+def _aux_merge_session_vars(session_ctx: dict, entidades: dict[str, str]) -> dict:
+    base_vars = session_ctx.get("variables") if isinstance(session_ctx.get("variables"), dict) else {}
+    merged: dict[str, str] = {}
+    for k, v in {**base_vars, **(entidades or {})}.items():
+        if isinstance(k, str) and isinstance(v, str):
+            ks = k.strip()[:48]
+            vs = v.strip()[:160]
+            if ks and vs:
+                merged[ks] = vs
+    return merged
+
+KB_HARDWARE_PATH = os.environ.get("KB_HARDWARE_PATH") or ""
+KB_SOFTWARE_PATH = os.environ.get("KB_SOFTWARE_PATH") or ""
+KB_GENERAL_PATH = os.environ.get("KB_GENERAL_PATH") or ""
+KB_CACHE: dict[str, Any] = {}
+
+def _kb_load(path: str) -> Any:
+    p = (path or "").strip()
+    if not p or not os.path.exists(p):
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+def _kb_get(kind: str) -> Any:
+    if kind in KB_CACHE:
+        return KB_CACHE.get(kind)
+    path = KB_HARDWARE_PATH if kind == "hardware" else KB_SOFTWARE_PATH if kind == "software" else KB_GENERAL_PATH
+    data = _kb_load(path)
+    KB_CACHE[kind] = data
+    return data
+
+def _kb_search_text(data: Any, query: str) -> str:
+    if not data or not isinstance(query, str) or not query.strip():
+        return ""
+    try:
+        raw = json.dumps(data, ensure_ascii=False)
+        if query.lower() in raw.lower():
+            return f"Referencia encontrada: {query}"
+        return ""
+    except Exception:
+        return ""
+
+@dataclass
+class Mensaje:
+    remitente: str
+    texto: str
+    timestamp: str
+
+@dataclass
+class ContextoConversacion:
+    historial: list[Mensaje] = field(default_factory=list)
+    variables: dict[str, str] = field(default_factory=dict)
+    ultimo_intento: str = ""
+    estado_sesion: str = "activo"
+
+@dataclass
+class SesionChat:
+    sesionId: str
+    historial: list[Mensaje] = field(default_factory=list)
+    variables: dict[str, str] = field(default_factory=dict)
+    estado: str = "activo"
+
+def _ctx_from_session() -> ContextoConversacion:
+    hlist: list[Mensaje] = []
+    history = session.get("chat_history") or []
+    for item in history[-30:]:
+        role = str(item.get("role") or "")
+        text = str(item.get("text") or "")
+        ts = datetime.now(timezone.utc).isoformat()
+        hlist.append(Mensaje("usuario" if role == "user" else "bot", text, ts))
+    ctx_raw = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    vars_map = ctx_raw.get("variables") if isinstance(ctx_raw.get("variables"), dict) else {}
+    ultimo = str(ctx_raw.get("ultimo_intento") or "")
+    estado = str(ctx_raw.get("estado_sesion") or "activo")
+    return ContextoConversacion(historial=hlist, variables={str(k): str(v) for k, v in vars_map.items() if isinstance(k, str) and isinstance(v, str)}, ultimo_intento=ultimo, estado_sesion=estado)
+
+def _ctx_to_session(ctx: ContextoConversacion) -> None:
+    session_ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    session_ctx["variables"] = {str(k): str(v) for k, v in (ctx.variables or {}).items() if isinstance(k, str) and isinstance(v, str)}
+    session_ctx["estado_sesion"] = ctx.estado_sesion or "activo"
+    session_ctx["ultimo_intento"] = ctx.ultimo_intento or ""
+    session["chat_ctx"] = session_ctx
+ 
+def _sesion_chat_get() -> SesionChat:
+    sid = session.get("chat_session_id")
+    if not isinstance(sid, str) or not sid.strip():
+        sid = secrets.token_urlsafe(16)
+        session["chat_session_id"] = sid
+    hist_raw = session.get("chat_history") or []
+    h: list[Mensaje] = []
+    for item in hist_raw[-20:]:
+        role = str(item.get("role") or "")
+        text = str(item.get("text") or "")
+        ts = datetime.now(timezone.utc).isoformat()
+        h.append(Mensaje("usuario" if role == "user" else "bot", text, ts))
+    ctx_raw = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    vars_map = ctx_raw.get("variables") if isinstance(ctx_raw.get("variables"), dict) else {}
+    vars_map = {str(k): str(v) for k, v in vars_map.items() if isinstance(k, str) and isinstance(v, str)}
+    estado = str(ctx_raw.get("estado_sesion") or "activo")
+    return SesionChat(sesionId=sid, historial=h, variables=vars_map, estado=estado)
+
+def _historial_to_dicts(historial: list[Mensaje]) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for m in (historial or [])[-20:]:
+        out.append({"role": "user" if m.remitente == "usuario" else "bot", "text": m.texto})
+    return out
+
+def _save_history(sc: SesionChat) -> None:
+    hist_dicts = [{"role": "user" if m.remitente == "usuario" else "bot", "text": m.texto} for m in (sc.historial or [])[-20:]]
+    session["chat_history"] = hist_dicts
+
 @app.get("/registro")
 def registro():
     if not isinstance(session.get("hw_scan_nonce"), str) or not session.get("hw_scan_nonce"):
         session["hw_scan_nonce"] = secrets.token_urlsafe(24)
-    return render_template("registro.html", options=OPTIONS, team=session.get("team"), hw_scan_nonce=session["hw_scan_nonce"])
+    return render_template(
+        "registro.html",
+        options=OPTIONS,
+        team=session.get("team"),
+        hw_scan_nonce=session["hw_scan_nonce"],
+        brand_catalog=BRAND_CATALOG,
+        brand_names=_brand_names(),
+    )
 
 
 @app.post("/registro")
@@ -2163,7 +3007,25 @@ $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty
 $gpus = @(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name)
 $ram = (Get-CimInstance Win32_ComputerSystem | Select-Object -ExpandProperty TotalPhysicalMemory)
 $os = (Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption)
-$vc = (Get-CimInstance Win32_VideoController | Select-Object -First 1 CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate)
+$w = 0; $h = 0; $hz = 0
+try {
+  $vc = Get-CimInstance Win32_VideoController | Select-Object -First 1 -Property CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate
+  $w = [int]($vc.CurrentHorizontalResolution)
+  $h = [int]($vc.CurrentVerticalResolution)
+  $hz = [int]($vc.CurrentRefreshRate)
+} catch {}
+if ($w -le 0 -or $h -le 0) {
+  Add-Type -AssemblyName System.Windows.Forms
+  $scr = [System.Windows.Forms.Screen]::PrimaryScreen
+  $w = [int]$scr.Bounds.Width
+  $h = [int]$scr.Bounds.Height
+}
+if ($hz -le 0) {
+  try {
+    $dc = Get-CimInstance Win32_VideoController | Select-Object -First 1 -Property CurrentRefreshRate
+    $hz = [int]($dc.CurrentRefreshRate)
+  } catch {}
+}
 $disks = @()
 try {
   $pds = Get-PhysicalDisk | Select-Object FriendlyName, MediaType, BusType, Size
@@ -2182,9 +3044,9 @@ try {
   ram=[int64]$ram;
   os=$os;
   display=[pscustomobject]@{
-    w=$vc.CurrentHorizontalResolution;
-    h=$vc.CurrentVerticalResolution;
-    hz=$vc.CurrentRefreshRate
+    w=$w;
+    h=$h;
+    hz=$hz
   };
   disks=$disks
 } | ConvertTo-Json -Compress -Depth 6
@@ -2272,6 +3134,11 @@ try {
             _db_insert_team(team, source="hw_scan")
         except Exception:
             pass
+        result["applied_team"] = team
+        try:
+            result["diagnosis"] = _compute_diagnosis(team)
+        except Exception:
+            result["diagnosis"] = None
         result["redirect_url"] = url_for("diagnostico")
     return jsonify(result)
 
@@ -2281,6 +3148,8 @@ def diagnostico():
     team = session.get("team")
     if not team:
         return redirect(url_for("registro"))
+    if not isinstance(session.get("hw_scan_nonce"), str) or not session.get("hw_scan_nonce"):
+        session["hw_scan_nonce"] = secrets.token_urlsafe(24)
     diagnosis = _compute_diagnosis(team)
     hw_scan = session.get("hw_scan_summary") if isinstance(session.get("hw_scan_summary"), dict) else None
     guides = []
@@ -2292,6 +3161,7 @@ def diagnostico():
         diagnosis=diagnosis,
         guides=guides,
         hw_scan=hw_scan,
+        hw_scan_nonce=session["hw_scan_nonce"],
     )
 
 
@@ -2320,10 +3190,23 @@ def api_chat():
     incoming_ctx = payload.get("context") if isinstance(payload.get("context"), dict) else None
     team = session.get("team")
     diagnosis = _compute_diagnosis(team) if team else None
-    history = session.get("chat_history") or []
-    if not isinstance(history, list):
-        history = []
+    sc = _sesion_chat_get()
+    history_dict = _historial_to_dicts(sc.historial)
     profile = session.get("chat_profile")
+    session_ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+
+    if any(w in (message or "").lower() for w in ["salir", "adios", "adiós", "bye", "quit"]):
+        ts = datetime.now(timezone.utc).isoformat()
+        sc.historial.append(Mensaje("usuario", message, ts))
+        session_ctx["estado_sesion"] = "terminado"
+        session["chat_ctx"] = session_ctx
+        answer = "¡Hasta luego! Fue un placer ayudar."
+        sc.historial.append(Mensaje("bot", answer, datetime.now(timezone.utc).isoformat()))
+        _save_history(sc)
+        actions = [{"id": "reset_chat", "label": _t_lang(_current_lang(), "action_reset_chat"), "type": "postback"}]
+        ctx_payload = _chat_context_payload(team, diagnosis, profile, session_ctx.get("focus"), "goodbye")
+        _chat_log_write(message, answer)
+        return jsonify({"sesionId": sc.sesionId, "respuestaBot": answer, "answer": answer, "answers": _split_response(answer), "actions": actions, "context": ctx_payload, "mcp": {"version": 1, "context": ctx_payload, "actions": actions}})
 
     if action_id:
         if action_id.lower() == "reset_chat":
@@ -2335,7 +3218,7 @@ def api_chat():
             intent = "reset"
             actions = _chat_actions(intent, team, diagnosis, None, focus)
             ctx_payload = _chat_context_payload(team, diagnosis, None, focus, intent)
-            return jsonify({"answer": answer, "answers": _split_response(answer), "actions": actions, "context": ctx_payload, "mcp": {"version": 1, "context": ctx_payload, "actions": actions}})
+            return jsonify({"sesionId": sc.sesionId, "respuestaBot": answer, "answer": answer, "answers": _split_response(answer), "actions": actions, "context": ctx_payload, "mcp": {"version": 1, "context": ctx_payload, "actions": actions}})
 
         mapped = _chat_action_message(action_id)
         if mapped:
@@ -2350,37 +3233,73 @@ def api_chat():
         intent = "reset"
         actions = _chat_actions(intent, team, diagnosis, None, focus)
         ctx_payload = _chat_context_payload(team, diagnosis, None, focus, intent)
-        return jsonify({"answer": answer, "answers": _split_response(answer), "actions": actions, "context": ctx_payload, "mcp": {"version": 1, "context": ctx_payload, "actions": actions}})
+        return jsonify({"sesionId": sc.sesionId, "respuestaBot": answer, "answer": answer, "answers": _split_response(answer), "actions": actions, "context": ctx_payload, "mcp": {"version": 1, "context": ctx_payload, "actions": actions}})
 
-    if incoming_ctx and isinstance(incoming_ctx.get("focus"), str) and incoming_ctx.get("focus").strip():
-        session_ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
-        session_ctx["focus"] = incoming_ctx.get("focus").strip()[:40]
+    if incoming_ctx:
+        if isinstance(incoming_ctx.get("focus"), str) and incoming_ctx.get("focus").strip():
+            session_ctx["focus"] = incoming_ctx.get("focus").strip()[:40]
+        if isinstance(incoming_ctx.get("estado_sesion"), str) and incoming_ctx.get("estado_sesion").strip():
+            session_ctx["estado_sesion"] = incoming_ctx.get("estado_sesion").strip()[:24]
+        fm_val = incoming_ctx.get("fast_mode")
+        if isinstance(fm_val, bool):
+            session_ctx["fast_mode"] = fm_val
+        elif isinstance(fm_val, str) and fm_val.strip():
+            fm_norm = fm_val.strip().lower()
+            if fm_norm in ["1", "true", "yes", "on"]:
+                session_ctx["fast_mode"] = True
+            elif fm_norm in ["0", "false", "no", "off"]:
+                session_ctx["fast_mode"] = False
+        inc_vars = None
+        if isinstance(incoming_ctx.get("variables"), dict):
+            inc_vars = incoming_ctx.get("variables")
+        elif isinstance(incoming_ctx.get("userContext"), dict):
+            inc_vars = incoming_ctx.get("userContext")
+        if isinstance(inc_vars, dict):
+            base_vars = session_ctx.get("variables") if isinstance(session_ctx.get("variables"), dict) else {}
+            merged: dict[str, str] = {}
+            for k, v in {**base_vars, **inc_vars}.items():
+                if isinstance(k, str) and isinstance(v, str):
+                    ks = k.strip()[:48]
+                    vs = v.strip()[:160]
+                    if ks and vs:
+                        merged[ks] = vs
+            session_ctx["variables"] = merged
         session["chat_ctx"] = session_ctx
 
-    history.append({"role": "user", "text": message})
-    history = [h for h in history if isinstance(h, dict) and isinstance(h.get("role"), str) and isinstance(h.get("text"), str)][-12:]
+    ts_u = datetime.now(timezone.utc).isoformat()
+    sc.historial.append(Mensaje("usuario", message, ts_u))
+    history_dict = _historial_to_dicts(sc.historial)
     profile = _merge_profile(profile, _extract_profile_updates(message))
     session["chat_profile"] = profile
-    answer = (
-        _llm_chat_answer(message, team, diagnosis, history, profile)
-        or _ollama_chat_answer(message, team, diagnosis, history, profile)
-        or _chat_answer(message, team, diagnosis, history, profile)
-    )
+    aux_intent, aux_entities = _aux_intent_and_entities(message)
+    kb_text = _aux_consultar_kb(aux_intent, aux_entities, team, diagnosis)
+    use_fast = _fast_mode_enabled()
+    if use_fast:
+        answer = _chat_answer(message, team, diagnosis, history_dict, profile) or _aux_generate_response_llm(message, history_dict, kb_text) or _llm_chat_answer(message, team, diagnosis, history_dict, profile) or _ollama_chat_answer(message, team, diagnosis, history_dict, profile)
+    else:
+        answer = _aux_generate_response_llm(message, history_dict, kb_text) or _llm_chat_answer(message, team, diagnosis, history_dict, profile) or _ollama_chat_answer(message, team, diagnosis, history_dict, profile) or _chat_answer(message, team, diagnosis, history_dict, profile)
     answer = _structured_fallback(answer)
-    history.append({"role": "bot", "text": answer})
-    session["chat_history"] = history[-12:]
+    if _fact_check_enabled() and not _aux_fact_check(answer):
+        answer = _structured_fallback(("Según la información disponible, " + (kb_text or "").strip()).strip() + "\n" + "Si necesitas más detalle, por favor indícame.")
+    sc.historial.append(Mensaje("bot", answer, datetime.now(timezone.utc).isoformat()))
+    _save_history(sc)
     answers = _split_response(answer)
     intent = _chat_intent(message)
-    focus = _chat_focus_from_text((message or "").lower()) or _last_user_focus(history) or ""
-    session_ctx = session.get("chat_ctx") if isinstance(session.get("chat_ctx"), dict) else {}
+    focus = _chat_focus_from_text((message or "").lower()) or _last_user_focus(history_dict) or ""
     if focus:
         session_ctx["focus"] = focus
     session_ctx["intent"] = intent
+    session_ctx["estado_sesion"] = session_ctx.get("estado_sesion") if isinstance(session_ctx.get("estado_sesion"), str) and session_ctx.get("estado_sesion").strip() else "activo"
+    session_ctx["variables"] = _aux_merge_session_vars(session_ctx, aux_entities)
+    session_ctx["ultimo_intento"] = aux_intent
     session["chat_ctx"] = session_ctx
     actions = _chat_actions(intent, team, diagnosis, profile, session_ctx.get("focus"))
     ctx_payload = _chat_context_payload(team, diagnosis, profile, session_ctx.get("focus"), intent)
+    _chat_log_write(message, answer)
     return jsonify(
         {
+            "sesionId": sc.sesionId,
+            "respuestaBot": answer,
             "answer": answer,
             "answers": answers,
             "actions": actions,

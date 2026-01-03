@@ -17,11 +17,11 @@
       <div class="stat-card stat-overall">
         <div class="stat-head">
           <div class="stat-title">{{ t("overall_title") }}</div>
-          <div class="badge badge-{{ diagnosis.estado|lower }}">{{ diagnosis.estado }}</div>
+          <div id="overallBadge" class="badge badge-{{ diagnosis.estado|lower }}">{{ diagnosis.estado }}</div>
         </div>
-        <div class="ring ring-lg" style="--p: {{ diagnosis.overall_score }};">
+        <div id="overallRing" class="ring ring-lg" style="--p: {{ diagnosis.overall_score }};">
           <div class="ring-content">
-            <div class="ring-value">{{ diagnosis.overall_score }}<span class="ring-suffix">%</span></div>
+            <div id="overallRingValue" class="ring-value">{{ diagnosis.overall_score }}<span class="ring-suffix">%</span></div>
             <div class="ring-label">{{ t("overall_label") }}</div>
           </div>
         </div>
@@ -58,11 +58,11 @@
         <div class="hud-label">{{ t("hud_gpu") }}</div>
       </div>
       <div class="hud-item">
-        <div class="hud-value">{{ team.resolucion }}</div>
+        <div id="hudResValue" class="hud-value">{{ team.resolucion }}</div>
         <div class="hud-label">{{ t("hud_res") }}</div>
       </div>
       <div class="hud-item">
-        <div class="hud-value">{{ team.hz }}</div>
+        <div id="hudHzValue" class="hud-value">{{ team.hz }}</div>
         <div class="hud-label">{{ t("hud_hz") }}</div>
       </div>
     </section>
@@ -78,10 +78,10 @@
           {% if hw_scan.display and hw_scan.display.w and hw_scan.display.h %}
             <div>
               <span class="k">{{ t("monitor") }}</span>
-              <span class="v">{{ hw_scan.display.w }}×{{ hw_scan.display.h }}{% if hw_scan.display.hz %} @ {{ hw_scan.display.hz }} Hz{% endif %}</span>
+              <span id="hwMonitor" class="v">{{ hw_scan.display.w }}×{{ hw_scan.display.h }}{% if hw_scan.display.hz %} @ {{ hw_scan.display.hz }} Hz{% endif %}</span>
             </div>
           {% endif %}
-          {% if hw_scan.storage_type %}<div><span class="k">{{ t("storage") }}</span><span class="v">{{ hw_scan.storage_type }}</span></div>{% endif %}
+          {% if hw_scan.storage_type %}<div><span class="k">{{ t("storage") }}</span><span id="hwStorage" class="v">{{ hw_scan.storage_type }}</span></div>{% endif %}
         </div>
         {% if hw_scan.disks %}
           <div class="divider"></div>
@@ -112,12 +112,12 @@
         <div class="divider"></div>
         <div class="label">{{ t("registered_team") }}</div>
         <div class="kv">
-          <div><span class="k">CPU</span><span class="v">{{ team.cpu }}</span></div>
-          <div><span class="k">GPU</span><span class="v">{{ team.gpu }}</span></div>
-          <div><span class="k">RAM</span><span class="v">{{ team.ram }}</span></div>
-          <div><span class="k">{{ t("disk") }}</span><span class="v">{{ team.almacenamiento_tipo }} · {{ team.almacenamiento_capacidad }}</span></div>
-          <div><span class="k">PSU</span><span class="v">{{ team.psu }}</span></div>
-          <div><span class="k">{{ t("usage_short") }}</span><span class="v">{{ team.uso }}</span></div>
+          <div><span class="k">CPU</span><span id="rtCPU" class="v">{{ team.cpu }}</span></div>
+          <div><span class="k">GPU</span><span id="rtGPU" class="v">{{ team.gpu }}</span></div>
+          <div><span class="k">RAM</span><span id="rtRAM" class="v">{{ team.ram }}</span></div>
+          <div><span class="k">{{ t("disk") }}</span><span id="rtDisk" class="v">{{ team.almacenamiento_tipo }} · {{ team.almacenamiento_capacidad }}</span></div>
+          <div><span class="k">PSU</span><span id="rtPSU" class="v">{{ team.psu }}</span></div>
+          <div><span class="k">{{ t("usage_short") }}</span><span id="rtUso" class="v">{{ team.uso }}</span></div>
         </div>
       </div>
 
@@ -192,4 +192,71 @@
       </div>
     </section>
   </div>
+  <script id="hwScanNonceJson" type="application/json">{{ (hw_scan_nonce or "")|tojson }}</script>
+  <script id="diagBootstrapJson" type="application/json">{{ {"team": team}|tojson }}</script>
+  <script>
+    window.addEventListener("load", () => {
+      setTimeout(() => {
+        try {
+          if (window.__autoScanRan) return;
+          const nonceEl = document.getElementById("hwScanNonceJson");
+          const bootEl = document.getElementById("diagBootstrapJson");
+          const nonce = nonceEl ? JSON.parse(nonceEl.textContent || '""') : "";
+          const boot = bootEl ? JSON.parse(bootEl.textContent || "{}") : {};
+          const team = boot?.team || {};
+          const missing = (!team?.cpu || !String(team.cpu).trim() || String(team.cpu).trim().toLowerCase() === "otro")
+            || (!team?.gpu || !String(team.gpu).trim() || String(team.gpu).trim().toLowerCase() === "otro")
+            || (!team?.ram || !String(team.ram).trim() || String(team.ram).trim().toLowerCase() === "otro")
+            || (!team?.resolucion || !String(team.resolucion).trim() || String(team.resolucion).trim().toLowerCase() === "otro")
+            || (!team?.hz || !String(team.hz).trim() || String(team.hz).trim().toLowerCase() === "otro");
+          if (!nonce || !missing) return;
+          const uso = (team?.uso && String(team.uso).trim()) ? String(team.uso).trim() : "Mixto";
+          fetch("/api/hardware/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ nonce, apply: true, uso, psu: "Otro" }),
+            keepalive: true
+          })
+          .then(r => r.json())
+          .then((data) => {
+            window.__autoScanRan = true;
+            const q = (id) => document.getElementById(id);
+            const setTxt = (id, v) => { const el = q(id); if (el) el.textContent = String(v || "").trim(); };
+            const t = data?.applied_team || {};
+            const d = data?.diagnosis || {};
+            const hw = data?.hardware || {};
+            if (t.cpu) setTxt("rtCPU", t.cpu);
+            else if (hw.cpu) setTxt("rtCPU", hw.cpu);
+            if (t.gpu) setTxt("rtGPU", t.gpu);
+            else if (Array.isArray(hw.gpus) && hw.gpus.length && hw.gpus[0]) setTxt("rtGPU", hw.gpus[0]);
+            if (t.ram) setTxt("rtRAM", t.ram);
+            else if (hw.ram_gb) setTxt("rtRAM", hw.ram_gb + " GB");
+            if (t.almacenamiento_tipo || t.almacenamiento_capacidad) setTxt("rtDisk", [t.almacenamiento_tipo, t.almacenamiento_capacidad].filter(Boolean).join(" · "));
+            else if (hw.storage_type) setTxt("rtDisk", hw.storage_type);
+            if (t.psu) setTxt("rtPSU", t.psu);
+            if (t.uso) setTxt("rtUso", t.uso);
+            if (t.resolucion) setTxt("hudResValue", t.resolucion);
+            else if (hw?.display && (hw.display.w && hw.display.h)) setTxt("hudResValue", hw.display.w + "×" + hw.display.h);
+            if (t.hz) setTxt("hudHzValue", t.hz);
+            else if (hw?.display && hw.display.hz) setTxt("hudHzValue", hw.display.hz + " Hz");
+            if (hw?.display && (hw.display.w && hw.display.h)) setTxt("hwMonitor", `${hw.display.w}×${hw.display.h}${hw.display.hz ? " @ " + hw.display.hz + " Hz" : ""}`);
+            if (hw?.storage_type) setTxt("hwStorage", hw.storage_type);
+            if (d && typeof d.overall_score !== "undefined") {
+              const ring = q("overallRing");
+              if (ring && ring.style) ring.style.setProperty("--p", String(d.overall_score));
+              setTxt("overallRingValue", `${d.overall_score}%`);
+              if (typeof d.estado === "string") {
+                const badge = q("overallBadge");
+                if (badge) {
+                  badge.textContent = d.estado;
+                  badge.className = "badge badge-" + String(d.estado || "").toLowerCase();
+                }
+              }
+            }
+          })
+          .catch(() => {});
+        } catch (e) {}
+      }, 200);
+    });
+  </script>
 {% endblock %}

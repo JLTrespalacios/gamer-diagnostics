@@ -36,6 +36,12 @@
       <div class="card chat">
         <div id="chatLog" class="chat-log"></div>
         <div id="chatActions" class="actions chat-actions" hidden></div>
+        <div class="actions">
+          <label>
+            <input type="checkbox" id="fastModeToggle" checked />
+            Modo rápido
+          </label>
+        </div>
         <form id="chatForm" class="chat-form">
           <input id="chatInput" class="chat-input" placeholder="{{ t('chat_input_ph') }}" autocomplete="off" />
           <button class="button" type="submit">{{ t("send") }}</button>
@@ -61,7 +67,9 @@
     const MCP_CHAT_URL = "/api/chat";
 
     const actionsTrack = [];
+    let sesionId = "";
     let pageStartedAt = performance.now();
+    let fastModeOn = true;
 
     function addMsg(role, text) {
       const row = document.createElement("div");
@@ -108,7 +116,7 @@
         renderActions(payload?.actions);
         return;
       }
-      const reply = payload?.reply || payload?.answer || i18n.chat_no_reply || "";
+      const reply = payload?.respuestaBot || payload?.reply || payload?.answer || i18n.chat_no_reply || "";
       addMsg("bot", reply);
       const actions = payload?.mcp?.actions || payload?.actions;
       renderActions(actions);
@@ -163,17 +171,26 @@
       renderActions([]);
       try {
         const userMessage = (body?.user_message || body?.message || "").trim();
+        const ctx = buildContexts(userMessage);
         const res = await fetch(MCP_CHAT_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({
+            sesionId,
             message: userMessage,
             action: body?.action || "",
-            context: {}
+            context: {
+              variables: ctx?.userContext || {},
+              estado_sesion: "activo",
+              fast_mode: fastModeOn ? "true" : "false"
+            }
           })
         });
         const data = await res.json();
+        if (data?.sesionId && typeof data.sesionId === "string") {
+          sesionId = data.sesionId;
+        }
         addBotMessages(data);
       } catch (err) {
         addMsg("bot", i18n.chat_net_error || "");
@@ -194,6 +211,10 @@
     const initialActions = initialActionsEl ? JSON.parse(initialActionsEl.textContent || "[]") : [];
     renderActions(initialActions);
 
+    // Bienvenida estática del frontend
+    addMsg("bot", "¡Bienvenido a la Asistencia Tecnológica! 👋");
+    addMsg("bot", "Soy tu asistente especializado en hardware, software y redes. ¿En qué puedo ayudarte hoy?");
+
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = (input.value || "").trim();
@@ -206,5 +227,11 @@
     window.addEventListener("scroll", () => {
       actionsTrack.push("scroll");
     }, { passive: true });
+    const fastToggle = document.getElementById("fastModeToggle");
+    if (fastToggle) {
+      fastToggle.addEventListener("change", () => {
+        fastModeOn = !!fastToggle.checked;
+      });
+    }
   </script>
 {% endblock %}

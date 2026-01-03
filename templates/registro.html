@@ -15,6 +15,28 @@
       <div class="grid-2">
         <div>
           <label class="field">
+            <span>{{ t("brand_label") }}</span>
+            <select name="marca" data-other="marca_otro">
+              {% for b in brand_names %}
+                <option value="{{ b }}" {% if team and team.marca == b %}selected{% endif %}>{{ b }}</option>
+              {% endfor %}
+              <option value="Otro" {% if team and team.marca == "Otro" %}selected{% endif %}>Otro</option>
+            </select>
+          </label>
+          <input class="other" name="marca_otro" placeholder="Marca (Otro)" />
+        </div>
+        <div>
+          <div class="label">{{ t("brand_compat") }}</div>
+          <div id="brandInfoBox" class="kv"></div>
+          <div class="divider"></div>
+          <div class="label">{{ t("brand_refs") }}</div>
+          <ul id="brandRefsBox" class="list"></ul>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field">
             <span>{{ t("os_label") }}</span>
             <select name="so" data-other="so_otro" required>
               {% for opt in options.so %}
@@ -37,6 +59,31 @@
           <input class="other" name="uso_otro" placeholder="{{ t('usage_ph') }}" />
         </div>
       </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field">
+            <span>{{ t("brand_device_types") }}</span>
+            <select name="tipo_dispositivo" data-other="tipo_dispositivo_otro">
+              <option value=""></option>
+              <option value="Otro" {% if team and team.tipo_dispositivo == "Otro" %}selected{% endif %}>Otro</option>
+            </select>
+          </label>
+          <input class="other" name="tipo_dispositivo_otro" placeholder="Tipo de dispositivo (Otro)" />
+        </div>
+        <div>
+          <label class="field">
+            <span>{{ t("brand_models") }}</span>
+            <select name="modelo" data-other="modelo_otro">
+              <option value=""></option>
+              <option value="Otro" {% if team and team.modelo == "Otro" %}selected{% endif %}>Otro</option>
+            </select>
+          </label>
+          <input class="other" name="modelo_otro" placeholder="Modelo (Otro)" />
+        </div>
+      </div>
+
+      
 
       <div class="grid-2">
         <div>
@@ -180,19 +227,33 @@
     "scan_scanning": t("scan_scanning"),
     "scan_failed": t("scan_failed"),
     "scan_generating": t("scan_generating"),
-    "net_error_retry": t("net_error_retry")
+    "net_error_retry": t("net_error_retry"),
+    "brand_os": t("brand_os"),
+    "brand_device_types": t("brand_device_types"),
+    "brand_models": t("brand_models"),
+    "brand_accessories": t("brand_accessories"),
+    "brand_refs": t("brand_refs")
   }|tojson }}</script>
   <script id="hwScanNonceJson" type="application/json">{{ (hw_scan_nonce or "")|tojson }}</script>
+  <script id="brandCatalogJson" type="application/json">{{ (brand_catalog or [])|tojson }}</script>
+  <script id="regBootstrapJson" type="application/json">{{ {"team": team}|tojson }}</script>
   <script>
     const form = document.getElementById("registroForm");
     const i18nEl = document.getElementById("i18nJson");
     const i18n = i18nEl ? JSON.parse(i18nEl.textContent || "{}") : {};
+    const initialSOOptions = Array.from(form.querySelector('select[name="so"]').options || []).map((o) => o.value);
+    const typeSelect = form.querySelector('select[name="tipo_dispositivo"]');
+    const modelSelect = form.querySelector('select[name="modelo"]');
+    
+    const refsBox = document.getElementById("brandRefsBox");
     const selects = form.querySelectorAll("select[data-other]");
     function syncOther(selectEl) {
       const otherName = selectEl.getAttribute("data-other");
       const otherInput = form.querySelector(`input[name="${otherName}"]`);
       if (!otherInput) return;
-      const show = (selectEl.value || "").toLowerCase() === "otro";
+      const isMulti = !!selectEl.multiple;
+      const selected = isMulti ? Array.from(selectEl.selectedOptions || []).map((o) => (o.value || "").toLowerCase()) : [(selectEl.value || "").toLowerCase()];
+      const show = selected.includes("otro");
       otherInput.style.display = show ? "block" : "none";
       otherInput.required = show;
       if (!show) otherInput.value = "";
@@ -312,7 +373,8 @@
         const res = await fetch("/api/hardware/scan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ nonce: scanNonce, apply: true, uso: usoValue, psu: "Otro" })
+          body: JSON.stringify({ nonce: scanNonce, apply: true, uso: usoValue, psu: "Otro" }),
+          keepalive: true
         });
         const data = await res.json();
         if (!data?.ok) {
@@ -337,10 +399,10 @@
         setSelectValue("psu", "Otro");
         scanStatus.textContent = i18n.scan_generating || "Listo. Generando diagnóstico…";
         if (data?.redirect_url) {
-          window.location.href = data.redirect_url;
+          setTimeout(() => { window.location.href = data.redirect_url; }, 250);
           return;
         }
-        form.submit();
+        setTimeout(() => { form.submit(); }, 250);
       } catch (e) {
         scanStatus.textContent = i18n.net_error_retry || "Error de red. Intenta nuevamente.";
         scanBtn.disabled = false;
@@ -348,5 +410,187 @@
     }
 
     if (scanBtn) scanBtn.addEventListener("click", scanHardware);
+
+    const brandCatalogEl = document.getElementById("brandCatalogJson");
+    const brandCatalog = brandCatalogEl ? JSON.parse(brandCatalogEl.textContent || "[]") : [];
+    const brandSelect = form.querySelector('select[name="marca"]');
+    function findBrand(name) {
+      const n = (name || "").trim();
+      return Array.isArray(brandCatalog) ? brandCatalog.find((b) => String(b?.nombre || "") === n) : null;
+    }
+    function brandToAllowedSo(brand) {
+      const out = [];
+      const systems = Array.isArray(brand?.sistemasOperativos) ? brand.sistemasOperativos : [];
+      for (const s of systems) {
+        const v = String(s || "");
+        if (v.toLowerCase() === "windows") {
+          out.push("Windows 11", "Windows 10");
+        } else if (v.toLowerCase() === "linux") {
+          out.push("Linux (Ubuntu)", "Linux (Arch)");
+        } else if (v.toLowerCase() === "steamos") {
+          out.push("Linux (Ubuntu)", "Linux (Arch)");
+        } else if (v.toLowerCase() === "macos") {
+          out.push("macOS");
+        }
+      }
+      return out;
+    }
+    function enforceSoForBrand(brand) {
+      const soSel = form.querySelector('select[name="so"]');
+      if (!soSel || !brand) return;
+      const allowed = brandToAllowedSo(brand);
+      if (!allowed.length) return;
+      const current = soSel.value;
+      if (!allowed.includes(current)) {
+        const pick = allowed[0] || "Otro";
+        setSelectValue("so", pick);
+      }
+    }
+    function renderBrandInfo(brand) {
+      const box = document.getElementById("brandInfoBox");
+      if (!box) return;
+      box.innerHTML = "";
+      if (!brand) {
+        box.hidden = true;
+        if (refsBox) {
+          refsBox.innerHTML = "";
+          refsBox.hidden = true;
+        }
+        return;
+      }
+      box.hidden = false;
+      const kvs = [];
+      const osRaw = Array.isArray(brand?.sistemasOperativos) ? brand.sistemasOperativos.slice(0, 6) : [];
+      if (osRaw.length) kvs.push({ k: i18n.brand_os || "Sistemas", v: osRaw.join(", ") });
+      const tipos = Array.isArray(brand?.tiposDispositivo) ? brand.tiposDispositivo.slice(0, 6) : [];
+      if (tipos.length) kvs.push({ k: i18n.brand_device_types || "Tipos de dispositivo", v: tipos.join(", ") });
+      const modelos = Array.isArray(brand?.modelos) ? brand.modelos.slice(0, 6) : [];
+      if (modelos.length) kvs.push({ k: i18n.brand_models || "Modelos", v: modelos.join(", ") });
+      const accesorios = Array.isArray(brand?.accesorios) ? brand.accesorios.slice(0, 6) : [];
+      if (accesorios.length) kvs.push({ k: i18n.brand_accessories || "Accesorios", v: accesorios.join(", ") });
+      const refs = Array.isArray(brand?.referencias) ? brand.referencias.slice(0, 6) : [];
+      if (refs.length) kvs.push({ k: i18n.brand_refs || "Referencias", v: refs.join(", ") });
+      for (const row of kvs) {
+        const div = document.createElement("div");
+        const k = document.createElement("span");
+        const v = document.createElement("span");
+        k.className = "k";
+        v.className = "v";
+        k.textContent = row.k;
+        v.textContent = row.v;
+        div.appendChild(k);
+        div.appendChild(v);
+        box.appendChild(div);
+      }
+      if (refsBox) {
+        refsBox.innerHTML = "";
+        const refs = Array.isArray(brand?.referencias) ? brand.referencias.slice(0, 8) : [];
+        for (const r of refs) {
+          const li = document.createElement("li");
+          li.textContent = r;
+          refsBox.appendChild(li);
+        }
+        refsBox.hidden = refs.length === 0;
+      }
+    }
+    function handleBrandChange() {
+      const brand = findBrand(brandSelect?.value || "");
+      renderBrandInfo(brand || null);
+      const soSel = form.querySelector('select[name="so"]');
+      const soOtherInput = form.querySelector('input[name="so_otro"]');
+      if (soSel) {
+        const allowed = brand ? brandToAllowedSo(brand) : [];
+        soSel.innerHTML = "";
+        const values = allowed.length ? allowed.concat("Otro") : initialSOOptions;
+        for (const v of values) {
+          const opt = document.createElement("option");
+          opt.value = v;
+          opt.textContent = v;
+          soSel.appendChild(opt);
+        }
+        syncOther(soSel);
+        const rawSystems = Array.isArray(brand?.sistemasOperativos) ? brand.sistemasOperativos : [];
+        if (rawSystems.length === 1) {
+          if (allowed.length === 1) {
+            setSelectValue("so", allowed[0]);
+            soSel.disabled = true;
+          } else if (allowed.length === 0) {
+            setSelectValue("so", "Otro");
+            if (soOtherInput) soOtherInput.value = String(rawSystems[0] || "");
+            soSel.disabled = true;
+            syncOther(soSel);
+          } else {
+            soSel.disabled = false;
+          }
+        } else {
+          soSel.disabled = false;
+        }
+      }
+      if (typeSelect) {
+        typeSelect.innerHTML = "";
+        const tOpt = document.createElement("option");
+        tOpt.value = "";
+        tOpt.textContent = "";
+        typeSelect.appendChild(tOpt);
+        const tipos = brand && Array.isArray(brand.tiposDispositivo) ? brand.tiposDispositivo : [];
+        for (const t of tipos) {
+          const opt = document.createElement("option");
+          opt.value = t;
+          opt.textContent = t;
+          typeSelect.appendChild(opt);
+        }
+        const tOtro = document.createElement("option");
+        tOtro.value = "Otro";
+        tOtro.textContent = "Otro";
+        typeSelect.appendChild(tOtro);
+        syncOther(typeSelect);
+      }
+      if (modelSelect) {
+        modelSelect.innerHTML = "";
+        const mOpt = document.createElement("option");
+        mOpt.value = "";
+        mOpt.textContent = "";
+        modelSelect.appendChild(mOpt);
+        const modelos = brand && Array.isArray(brand.modelos) ? brand.modelos : [];
+        for (const m of modelos) {
+          const opt = document.createElement("option");
+          opt.value = m;
+          opt.textContent = m;
+          modelSelect.appendChild(opt);
+        }
+        const mOtro = document.createElement("option");
+        mOtro.value = "Otro";
+        mOtro.textContent = "Otro";
+        modelSelect.appendChild(mOtro);
+        syncOther(modelSelect);
+      }
+      
+    }
+    if (brandSelect) {
+      brandSelect.addEventListener("change", handleBrandChange);
+      handleBrandChange();
+    }
+    window.addEventListener("load", () => {
+      setTimeout(async () => {
+        try {
+          const bootEl = document.getElementById("regBootstrapJson");
+          const nonceEl = document.getElementById("hwScanNonceJson");
+          const boot = bootEl ? JSON.parse(bootEl.textContent || "{}") : {};
+          const nonce = nonceEl ? JSON.parse(nonceEl.textContent || '""') : "";
+          const team = boot?.team || {};
+          const missing = (!team?.cpu || !String(team.cpu).trim() || String(team.cpu).trim().toLowerCase() === "otro")
+            || (!team?.gpu || !String(team.gpu).trim() || String(team.gpu).trim().toLowerCase() === "otro")
+            || (!team?.ram || !String(team.ram).trim() || String(team.ram).trim().toLowerCase() === "otro")
+            || (!team?.resolucion || !String(team.resolucion).trim() || String(team.resolucion).trim().toLowerCase() === "otro")
+            || (!team?.hz || !String(team.hz).trim() || String(team.hz).trim().toLowerCase() === "otro");
+          if (!nonce || !missing) return;
+          const ok = await openScanModal();
+          if (!ok) return;
+          scanBtn.disabled = true;
+          scanStatus.textContent = i18n.scan_scanning || "Revisando hardware…";
+          await scanHardware();
+        } catch (e) {}
+      }, 200);
+    });
   </script>
 {% endblock %}
