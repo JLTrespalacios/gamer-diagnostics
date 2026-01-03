@@ -2993,13 +2993,121 @@ def _hw_scan_summary(
 
 @app.post("/api/hardware/scan")
 def api_hardware_scan():
-    if not _is_local_request():
-        return jsonify({"ok": False, "error": "Solo disponible en modo local."}), 403
-
     payload = request.get_json(silent=True) or {}
     nonce = (payload.get("nonce") or "").strip()
     if not nonce or nonce != (session.get("hw_scan_nonce") or ""):
         return jsonify({"ok": False, "error": "Autorización inválida."}), 403
+    web_client = payload.get("web_client") or payload.get("client") or payload.get("browser")
+    if not _is_local_request() and isinstance(web_client, dict):
+        ua = str(web_client.get("userAgent") or web_client.get("ua") or "")
+        platform = str(web_client.get("platform") or "")
+        dm = web_client.get("deviceMemory")
+        hc = web_client.get("hardwareConcurrency")
+        sw = web_client.get("screenWidth")
+        sh = web_client.get("screenHeight")
+        rf = web_client.get("refreshHz")
+        vendor = str(web_client.get("webglVendor") or "")
+        renderer = str(web_client.get("webglRenderer") or "")
+        os_caption = ""
+        l_ua = ua.lower()
+        l_pl = platform.lower()
+        if "windows" in l_ua or "win" in l_pl:
+            os_caption = "Microsoft Windows"
+            resolved_so = "Windows 11"
+        elif "mac" in l_ua or "mac" in l_pl:
+            os_caption = "Apple macOS"
+            resolved_so = "macOS"
+        elif "linux" in l_ua or "linux" in l_pl:
+            os_caption = "GNU/Linux"
+            resolved_so = "Linux (Ubuntu)"
+        else:
+            os_caption = (ua or platform or "Otro")
+            resolved_so = "Otro"
+        try:
+            ram_gb = int(dm) if isinstance(dm, (int, float)) else None
+        except Exception:
+            ram_gb = None
+        total_ram = int(ram_gb * (1024 ** 3)) if isinstance(ram_gb, int) and ram_gb > 0 else None
+        try:
+            w = int(sw) if isinstance(sw, (int, float)) else None
+        except Exception:
+            w = None
+        try:
+            h = int(sh) if isinstance(sh, (int, float)) else None
+        except Exception:
+            h = None
+        try:
+            hz = int(rf) if isinstance(rf, (int, float)) else None
+        except Exception:
+            hz = None
+        cpu_hint = "Intel Core i5"
+        lv = vendor.lower()
+        if "intel" in lv:
+            cpu_hint = "Intel Core i5"
+        elif any(x in lv for x in ["nvidia", "amd"]):
+            cpu_hint = "AMD Ryzen 5"
+        if isinstance(hc, (int, float)):
+            c = int(hc)
+            if c >= 12:
+                cpu_hint = "Intel Core i7"
+            elif c >= 8:
+                cpu_hint = "AMD Ryzen 5"
+            elif c >= 4:
+                cpu_hint = "Intel Core i5"
+            else:
+                cpu_hint = "Intel Core i3"
+        cpu_choice, cpu_other = _map_cpu_to_choice(cpu_hint)
+        gpu_choice, gpu_other = _map_gpu_to_choice(renderer or vendor)
+        result = {
+            "ok": True,
+            "detected": {
+                "so": resolved_so,
+                "so_otro": os_caption if resolved_so == "Otro" else "",
+                "cpu": cpu_choice or "Otro",
+                "cpu_otro": cpu_other,
+                "gpu": gpu_choice or "Otro",
+                "gpu_otro": gpu_other,
+                "ram": _ram_choice(total_ram),
+                "ram_otro": "",
+                "almacenamiento_tipo": "Otro",
+                "almacenamiento_tipo_otro": "",
+                "almacenamiento_capacidad": "Otro",
+                "almacenamiento_capacidad_otro": "",
+                "resolucion": _resolution_choice(w, h),
+                "resolucion_otro": "",
+                "hz": _hz_choice(hz),
+                "hz_otro": "",
+            },
+        }
+        gpus = [s for s in [renderer, vendor] if isinstance(s, str) and s.strip()]
+        result["hardware"] = _hw_scan_summary(cpu_hint, gpus, total_ram, os_caption, w, h, hz, [])
+        apply_now = bool(payload.get("apply"))
+        if apply_now:
+            team: dict[str, str] = dict(result["detected"])
+            uso = str(payload.get("uso") or "").strip()
+            if uso not in OPTIONS.get("uso", []):
+                uso = "Mixto"
+            psu = str(payload.get("psu") or "").strip()
+            if psu not in OPTIONS.get("psu", []):
+                psu = "Otro"
+            team["uso"] = uso
+            team["psu"] = psu
+            for k in ["so_otro", "cpu_otro", "gpu_otro", "ram_otro", "almacenamiento_tipo_otro", "almacenamiento_capacidad_otro", "resolucion_otro", "hz_otro"]:
+                team.pop(k, None)
+            session["team"] = team
+            try:
+                _db_insert_team(team, source="hw_scan_web")
+            except Exception:
+                pass
+            result["applied_team"] = team
+            try:
+                result["diagnosis"] = _compute_diagnosis(team)
+            except Exception:
+                result["diagnosis"] = None
+            result["redirect_url"] = url_for("diagnostico")
+        return jsonify(result)
+    if not _is_local_request():
+        return jsonify({"ok": False, "error": "Solo disponible en modo local."}), 403
 
     ps = r"""
 $ErrorActionPreference = 'SilentlyContinue'
