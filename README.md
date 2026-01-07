@@ -35,6 +35,6 @@ Este repo se puede desplegar como un servicio web (Flask) en Render o Fly.io.
 ```bash
 ./setup_repo.sh <TU-URL-DE-REPOSITORIO>
 ```
-http://localhost:5000/
+https://gamersuppor.leonardotrespalacios.dev/
 
 
