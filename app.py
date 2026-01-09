@@ -7,6 +7,7 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -1663,6 +1664,56 @@ def _chat_answer(
     if any(w in t_norm for w in ["adios", "adiós", "chau", "chao", "hasta luego", "nos vemos", "bye"]):
         return "Dale. Si te vuelve a pasar, escríbeme y lo resolvemos."
 
+    concept_key, concept_item = _kb_find_concept(text)
+    if isinstance(concept_item, dict) and isinstance(concept_key, str) and concept_key.strip():
+        is_def = any(
+            p in t_norm
+            for p in [
+                "que es",
+                "qué es",
+                "que significa",
+                "qué significa",
+                "significa",
+                "define",
+                "definicion",
+                "definición",
+                "explica",
+                "para que sirve",
+                "para qué sirve",
+            ]
+        )
+        is_short = len(t_norm.split()) <= 2
+        is_exact_concept = isinstance(_HW_CONCEPT_ALIASES.get(t_norm), str)
+        looks_like_symptom = any(
+            w in t_norm
+            for w in [
+                "tengo",
+                "me pasa",
+                "problema",
+                "error",
+                "crash",
+                "crashea",
+                "reinicia",
+                "se apaga",
+                "baja fps",
+                "tirones",
+                "stutter",
+                "ping",
+                "latencia",
+                "temperatura",
+                "temperaturas",
+                "calienta",
+                "calor",
+            ]
+        )
+        if is_def:
+            return _kb_format_concept(concept_key, concept_item)
+        if is_short and is_exact_concept:
+            if t_norm not in ["temperatura", "temperaturas", "temp", "calor", "fps", "ping", "latencia", "drivers", "driver"]:
+                return _kb_format_concept(concept_key, concept_item)
+        if is_short and not looks_like_symptom:
+            return _kb_format_concept(concept_key, concept_item)
+
     if not team:
         if any(w in t for w in ["compat", "upgrade", "mejor", "mejora", "actualiza", "comprar"]):
             game = ""
@@ -1754,17 +1805,28 @@ def _chat_answer(
         )
 
     if focus == "temps":
+        extra = f" · Juego: {profile_game}" if profile_game else ""
         return (
             "Temperaturas\n\n"
             "Diagnóstico\n"
-            "Si el equipo se calienta mucho puede bajar el rendimiento o apagarse.\n\n"
-            "Qué hacer\n"
-            "1) Limpieza de polvo y revisa que los ventiladores giren.\n"
-            "2) Mejora el flujo de aire (frente mete aire, atrás saca aire).\n"
-            "3) Si sigue igual: cambiar pasta térmica (CPU/GPU) o bajar un poco el voltaje de la GPU.\n\n"
+            f"Equipo: CPU {cpu}, GPU {gpu}, RAM {ram}, {storage}, {resolucion}{extra}.\n"
+            "Lo importante es si hay caída de clocks o ‘thermal throttling’ (limitación por temperatura/potencia) cuando suben los °C.\n\n"
+            "Qué medir (10–15 min en juego/benchmark)\n"
+            "1) CPU: Package (máx) + clocks sostenidos.\n"
+            "2) GPU: core + hotspot/junction (máx) + clocks + Power/Thermal limit.\n"
+            "3) Ventiladores: RPM (CPU/GPU/case) y si el gabinete respira bien.\n\n"
+            "Rangos guía (depende del modelo)\n"
+            "1) CPU: ~70–85°C típico en juegos; >90°C sostenido suele recortar boost.\n"
+            "2) GPU: ~65–85°C core; hotspot/junction puede ir 10–25°C más alto.\n\n"
+            "Qué hacer (orden recomendado)\n"
+            "1) Confirmar lectura: HWiNFO/Afterburner y mirar hotspot, no solo ‘GPU temp’.\n"
+            "2) Limpieza + filtros + orientación: entrada frontal/abajo, salida trasera/arriba.\n"
+            "3) Curva de ventiladores: subir RPM antes de 80–85°C (evita picos).\n"
+            "4) Si es viejo: repaste CPU/GPU y revisar presión/montaje; en AIO, revisar RPM de bomba.\n"
+            "5) Optimización: GPU undervolt o límite de potencia; CPU revisar límites de energía y cooler.\n\n"
             "Preguntas\n"
-            "1) ¿Cuántos °C te marca CPU y GPU jugando?\n"
-            "2) ¿Se apaga o solo baja los FPS?"
+            "1) ¿CPU Package máx y GPU core/hotspot máx jugando?\n"
+            "2) ¿Tras cuántos minutos cae el rendimiento (o se apaga)?"
         )
 
     if focus == "stability":
@@ -2378,6 +2440,9 @@ def _aux_intent_and_entities(text: str) -> tuple[str, dict[str, str]]:
         entities["objetivo"] = "FPS/fluidez"
     if "ping" in low or "latencia" in low:
         entities["objetivo"] = "Red/ping"
+    c_key, c_item = _kb_find_concept(text)
+    if isinstance(c_item, dict) and isinstance(c_key, str) and c_key.strip():
+        entities["concept"] = c_key.strip()
     return intent, {k: v for k, v in entities.items() if isinstance(k, str) and isinstance(v, str)}
 
 
@@ -2389,6 +2454,11 @@ def _aux_consultar_kb(intent: str, entidades: dict[str, str], team: Optional[dic
         if diagnosis:
             bits.append(_diagnosis_summary(diagnosis))
         kb = _kb_get("hardware")
+        concept = entidades.get("concept")
+        if concept:
+            ref = _kb_search_text(kb, concept)
+            if ref:
+                bits.append(ref)
         for k in ["gpu", "cpu", "ram", "os"]:
             v = entidades.get(k)
             ref = _kb_search_text(kb, v or "")
@@ -2467,7 +2537,9 @@ def _chat_log_write(user_text: str, bot_text: str) -> None:
             f"[{ts}] USUARIO: {(user_text or '').strip()}\n",
             f"[{ts}] BOT   : {(bot_text or '').strip()}\n",
         ]
-        p = os.path.join(os.path.dirname(__file__), "chat_log.txt")
+        p = (os.environ.get("CHAT_LOG_PATH") or "").strip()
+        if not p:
+            p = os.path.join(tempfile.gettempdir(), "gamer_support_chat_log.txt")
         with open(p, "a", encoding="utf-8") as f:
             f.writelines(lines)
     except Exception:
@@ -2490,6 +2562,432 @@ KB_SOFTWARE_PATH = os.environ.get("KB_SOFTWARE_PATH") or ""
 KB_GENERAL_PATH = os.environ.get("KB_GENERAL_PATH") or ""
 KB_CACHE: dict[str, Any] = {}
 
+_HW_CONCEPTS: dict[str, dict[str, Any]] = {
+    "hardware": {
+        "aliases": ["componentes", "pc", "computador", "ordenador", "sistema de computo", "sistema de cómputo"],
+        "definicion": "Conjunto de componentes físicos que ejecutan y soportan el software.",
+        "profundo": "El rendimiento real depende de la cadena completa: CPU↔RAM↔almacenamiento↔GPU↔monitor, más el sistema de energía/temperatura (PSU, VRM, disipación).",
+        "impacto": ["Cuellos de botella se manifiestan como stutter, bajos FPS, tiempos de carga, reinicios o throttling."],
+        "medicion": ["FPS 1% low, frame time (ms), uso de CPU/GPU, uso de VRAM, temperaturas, consumo."],
+        "herramientas": ["MSI Afterburner + RivaTuner, HWiNFO, GPU‑Z, CPU‑Z, Windows Task Manager"],
+        "librerias": ["psutil", "py-cpuinfo", "pynvml", "GPUtil"],
+    },
+    "placa base": {
+        "aliases": ["motherboard", "tarjeta madre", "mainboard", "placa madre"],
+        "definicion": "Tarjeta principal que conecta CPU, RAM, GPU, almacenamiento y periféricos.",
+        "profundo": "La calidad del VRM (etapas de potencia) y el diseño de pistas impactan estabilidad bajo carga, OC/XMP, y capacidad de sostener boosts. El chipset define líneas PCIe, puertos, y a veces límites funcionales.",
+        "impacto": ["VRM débil puede causar thermal throttling en VRM, caída de clocks, reinicios bajo carga."],
+        "medicion": ["Temperatura VRM/placa (HWiNFO), estabilidad en stress, límites de energía en BIOS."],
+        "herramientas": ["HWiNFO, CPU‑Z (mainboard), BIOS/UEFI"],
+        "librerias": ["wmi (Windows)", "pywin32 (Windows)"],
+    },
+    "cpu": {
+        "aliases": ["procesador", "unidad central de procesamiento"],
+        "definicion": "Ejecuta instrucciones, coordina tareas y procesa datos del sistema.",
+        "profundo": "Rendimiento depende de IPC, frecuencia, latencias de memoria/caché, número de núcleos/hilos, y límites térmicos/energéticos (PL1/PL2/PPT/TDC/EDC). En juegos importan especialmente los mínimos (1% low) y la consistencia de frame time.",
+        "impacto": ["CPU limitada: FPS bajos en escenas con mucha IA, físicas, jugadores; stutter por picos de frame time."],
+        "medicion": ["Uso por hilo, clocks sostenidos, temperatura, power limit, frametime."],
+        "herramientas": ["HWiNFO, CapFrameX, PresentMon, Task Manager (gráficas por núcleo)"],
+        "librerias": ["psutil", "py-cpuinfo"],
+    },
+    "nucleo": {
+        "aliases": ["core", "núcleo"],
+        "definicion": "Unidad de ejecución dentro de la CPU capaz de procesar instrucciones.",
+        "profundo": "Juegos suelen depender de uno o pocos hilos críticos (game thread/render thread). Por eso, ‘más núcleos’ ayuda hasta cierto punto, pero el rendimiento por núcleo (IPC+clock) y latencias a memoria pueden pesar más.",
+        "impacto": ["Bajo rendimiento por núcleo: CPU al 30–50% pero FPS bajos y 1% lows pobres."],
+        "medicion": ["Uso por hilo y tiempos de frame; detectar hilos al 90–100% mientras otros están bajos."],
+        "herramientas": ["Task Manager, Process Explorer, CapFrameX"],
+        "librerias": ["psutil"],
+    },
+    "hilos": {
+        "aliases": ["threads", "thread", "subprocesos"],
+        "definicion": "Secuencias de ejecución que un núcleo alterna o ejecuta simultáneamente (SMT/HT).",
+        "profundo": "SMT/Hyper‑Threading mejora throughput en cargas paralelas, pero no siempre mejora FPS si el hilo principal ya está limitado por latencia. En casos raros, desactivar SMT puede mejorar consistencia por reducir contención.",
+        "impacto": ["Stutter por contención de recursos o por scheduling cuando hay muchos procesos en segundo plano."],
+        "medicion": ["Uso por hilo, contexto/switches, procesos en background, DPC latency (audio/input)."],
+        "herramientas": ["Task Manager, LatencyMon (Windows)"],
+        "librerias": ["psutil"],
+    },
+    "gpu": {
+        "aliases": ["tarjeta grafica", "tarjeta gráfica", "unidad de procesamiento grafico", "unidad de procesamiento gráfico"],
+        "definicion": "Procesador paralelo para renderizar gráficos y ejecutar cómputo masivo.",
+        "profundo": "El rendimiento depende de shaders/ROPs/TMUs, clocks, ancho de banda de memoria, cachés, y límites de potencia/temperatura. En juegos, GPU limita cuando el uso está alto y el frame time escala con calidad/resolución.",
+        "impacto": ["GPU limitada: uso 95–99%, bajar resolución o calidad sube FPS notablemente."],
+        "medicion": ["Uso de GPU, clocks, power limit, temperatura hotspot, uso de VRAM."],
+        "herramientas": ["MSI Afterburner/RTSS, GPU‑Z, HWiNFO"],
+        "librerias": ["pynvml (NVIDIA)", "GPUtil"],
+    },
+    "vram": {
+        "aliases": ["memoria de video", "memoria de vídeo"],
+        "definicion": "Memoria dedicada de GPU para texturas, buffers y datos de render.",
+        "profundo": "Cuando VRAM se llena, el motor pagina a RAM/almacenamiento y aparecen stutter severo y caídas de 1% lows. El síntoma típico es que bajar texturas reduce stutter más que bajar sombras.",
+        "impacto": ["Stutter al girar cámara/entrar zonas nuevas; micro‑parones; pop‑in."],
+        "medicion": ["Uso de VRAM en overlay; eventos de paginación; comparar con ajuste de texturas."],
+        "herramientas": ["Afterburner/RTSS, GPU‑Z"],
+        "librerias": ["pynvml"],
+    },
+    "ram": {
+        "aliases": ["memoria", "memoria principal"],
+        "definicion": "Memoria volátil para datos temporales en ejecución.",
+        "profundo": "Más allá de capacidad, influyen frecuencia y latencias (CL/timings). Dual‑channel aumenta ancho de banda; en iGPU es crítico. RAM insuficiente fuerza swap y causa stutter/cierres.",
+        "impacto": ["Con 8 GB: stutter y cierres; con single‑channel: iGPU y algunos juegos pierden FPS."],
+        "medicion": ["Uso de RAM, commit charge, pagefile, ancho de banda, dual vs single."],
+        "herramientas": ["Task Manager, HWiNFO, CPU‑Z (SPD/memory)"],
+        "librerias": ["psutil"],
+    },
+    "frecuencia de reloj": {
+        "aliases": ["clock", "mhz", "ghz", "frecuencia"],
+        "definicion": "Velocidad de operación de un componente (ciclos por segundo).",
+        "profundo": "Frecuencia efectiva depende de carga, temperatura, voltaje y límites de energía. Lo importante es el clock sostenido bajo carga real (no solo boost pico).",
+        "impacto": ["Clocks cayendo bajo carga: throttle o power limit; FPS inconsistente."],
+        "medicion": ["Clocks sostenidos, power draw, temperatura, límites PL/PPT."],
+        "herramientas": ["HWiNFO, Afterburner, CPU‑Z (bench)"],
+        "librerias": ["psutil"],
+    },
+    "overclock": {
+        "aliases": ["oc", "overclocking", "subir frecuencia"],
+        "definicion": "Aumento manual de frecuencia/voltaje por encima de valores de fábrica.",
+        "profundo": "OC útil si el sistema térmico y la PSU/VRM lo soportan. En GPUs modernas, suele ser más efectivo un undervolt bien hecho (misma performance con menos calor) que subir clocks agresivo.",
+        "impacto": ["Inestabilidad: crasheos, pantallazos, artefactos; degradación si voltajes son altos."],
+        "medicion": ["Validar con stress y juegos; errores WHEA; artifacts; estabilidad en frametime."],
+        "herramientas": ["OCCT, 3DMark, Cinebench, MSI Afterburner"],
+        "librerias": ["N/A (control suele ser propietario)"],
+    },
+    "chipset": {
+        "aliases": ["chip set"],
+        "definicion": "Conjunto de controladores en la placa que gestionan comunicación y E/S.",
+        "profundo": "Determina puertos, lanes PCIe, SATA/USB, y a veces el comportamiento de energía. Drivers de chipset afectan scheduling, latencia y estabilidad.",
+        "impacto": ["Drivers viejos: problemas USB/red/almacenamiento; stutter raro por interrupciones."],
+        "medicion": ["Eventos del sistema, DPC latency, estabilidad de dispositivos."],
+        "herramientas": ["Administrador de dispositivos, LatencyMon"],
+        "librerias": ["wmi (Windows)"],
+    },
+    "fuente de poder": {
+        "aliases": ["psu", "fuente", "power supply", "fuente de alimentación", "fuente de alimentacion"],
+        "definicion": "Convierte AC a DC estable (12V/5V/3.3V) para los componentes.",
+        "profundo": "Más que watts, importa calidad (protecciones, ripple, regulación) y capacidad real del riel 12V. Transitorios de GPU modernas pueden disparar protecciones si la PSU es débil.",
+        "impacto": ["Reinicios bajo carga, apagones, coil whine más notable, inestabilidad con OC."],
+        "medicion": ["Reinicios solo en carga, logs WHEA/Kernel‑Power 41; pruebas con limitadores de power."],
+        "herramientas": ["HWiNFO (sensores), OCCT PSU test (con cuidado)"],
+        "librerias": ["N/A"],
+    },
+    "certificacion 80 plus": {
+        "aliases": ["80plus", "80 plus", "bronze", "gold", "platinum", "titanium"],
+        "definicion": "Indicador de eficiencia energética de una PSU bajo cargas estandarizadas.",
+        "profundo": "No certifica calidad completa (ripple/protecciones). Una Gold puede ser mala y una Bronze puede ser decente; es un indicador parcial.",
+        "impacto": ["A mayor eficiencia: menos calor y ruido, pero no garantiza estabilidad."],
+        "medicion": ["Revisar reviews con pruebas de ripple/regulación/protecciones."],
+        "herramientas": ["Cybenetics/Aris reviews (referencias), PSU tier lists (con criterio)"],
+        "librerias": ["N/A"],
+    },
+    "ssd": {
+        "aliases": ["solid state drive", "unidad de estado sólido", "unidad de estado solido"],
+        "definicion": "Almacenamiento flash con baja latencia y alta velocidad.",
+        "profundo": "Más allá de MB/s, importan latencia y rendimiento aleatorio. En juegos, reduce stutter por streaming de assets frente a HDD; NVMe mejora cargas más que FPS.",
+        "impacto": ["HDD: cargas largas y stutter; SSD: mejora respuesta del sistema y tiempos de carga."],
+        "medicion": ["Lectura aleatoria 4K, cola QD1, temperaturas, ‘throttling’ del SSD."],
+        "herramientas": ["CrystalDiskMark, CrystalDiskInfo, HWiNFO"],
+        "librerias": ["psutil (uso básico)"],
+    },
+    "hdd": {
+        "aliases": ["disco duro", "hard disk drive"],
+        "definicion": "Almacenamiento magnético con platos; mayor latencia y menor IOPS.",
+        "profundo": "El cuello es acceso aleatorio; juegos modernos hacen muchas lecturas pequeñas (assets), lo que produce stutter y pop‑in.",
+        "impacto": ["Stutter al cargar zonas, texturas tardan, 100% disco en Task Manager."],
+        "medicion": ["Tiempo de respuesta del disco, cola alta, 100% uso con pocos MB/s."],
+        "herramientas": ["Task Manager (Disco), CrystalDiskInfo"],
+        "librerias": ["psutil"],
+    },
+    "nvme": {
+        "aliases": ["m.2", "m2", "pcie ssd", "nvme ssd"],
+        "definicion": "Protocolo de baja latencia para SSD sobre PCIe.",
+        "profundo": "Beneficia cargas y transferencias; en juegos, el salto de HDD→SSD es enorme, de SATA→NVMe es moderado. En laptops, cuidado con temperatura y throttling del módulo.",
+        "impacto": ["Cargas más rápidas; si se calienta: caídas de velocidad sostenida."],
+        "medicion": ["Temperatura NVMe, rendimiento sostenido en copia/bench."],
+        "herramientas": ["CrystalDiskInfo, HWiNFO"],
+        "librerias": ["psutil"],
+    },
+    "pci express": {
+        "aliases": ["pcie", "pci-e", "pci"],
+        "definicion": "Interfaz de alta velocidad para GPU y expansión (incluye NVMe).",
+        "profundo": "Generación (3.0/4.0/5.0) y ancho (x16/x8/x4) importan. Una GPU en x8 3.0 puede perder rendimiento en algunos casos; NVMe en líneas compartidas puede reducir ancho disponible.",
+        "impacto": ["GPU en slot incorrecto: pierde ancho; stutter por saturación rara en escenarios específicos."],
+        "medicion": ["Link speed y lane width (GPU‑Z), revisar BIOS y slots."],
+        "herramientas": ["GPU‑Z, HWiNFO, manual de la placa"],
+        "librerias": ["wmi (Windows)"],
+    },
+    "socket": {
+        "aliases": ["zócalo", "zocalo", "am4", "am5", "lga1700", "lga1200"],
+        "definicion": "Interfaz física/eléctrica donde se instala la CPU en la placa base.",
+        "profundo": "Define compatibilidad de CPU, soporte de memoria y, con BIOS adecuada, compatibilidad generacional. También condiciona rutas de upgrade realistas.",
+        "impacto": ["CPU incompatible o BIOS vieja: no arranca o es inestable."],
+        "medicion": ["Ver compatibilidad oficial + versión BIOS/AGESA."],
+        "herramientas": ["CPU‑Z (mainboard), sitio del fabricante"],
+        "librerias": ["N/A"],
+    },
+    "bios/uefi": {
+        "aliases": ["bios", "uefi", "firmware de placa"],
+        "definicion": "Firmware que inicializa hardware y arranca el sistema.",
+        "profundo": "Actualizaciones mejoran compatibilidad (CPU/RAM), microcódigo, seguridad y estabilidad. Configuraciones XMP/DOCP/EXPO afectan RAM y estabilidad.",
+        "impacto": ["RAM inestable, boot loops, errores WHEA, rendimiento inconsistente."],
+        "medicion": ["Versiones BIOS, estabilidad con XMP on/off, logs WHEA."],
+        "herramientas": ["BIOS setup, Event Viewer (WHEA)"],
+        "librerias": ["N/A"],
+    },
+    "firmware": {
+        "aliases": ["microcodigo", "microcódigo"],
+        "definicion": "Software interno que controla funciones básicas de un componente.",
+        "profundo": "Firmware de SSD puede corregir problemas de estabilidad/performance; firmware de GPU/placa corrige compatibilidad. Mantenerlo actualizado reduce fallos difíciles de diagnosticar.",
+        "impacto": ["Cuelgues, pérdida de rendimiento, fallos de detección de dispositivos."],
+        "medicion": ["Versión firmware y notas de release del fabricante."],
+        "herramientas": ["Utilidades del fabricante (SSD Toolbox, BIOS updater)"],
+        "librerias": ["N/A"],
+    },
+    "disipador": {
+        "aliases": ["cooler", "heatsink", "radiador"],
+        "definicion": "Sistema que transfiere calor de CPU/GPU al aire o a un líquido.",
+        "profundo": "La capacidad se mide en ‘headroom’ térmico: si el disipador no puede, el componente baja clocks (throttling). El montaje y presión importan tanto como el modelo.",
+        "impacto": ["Temperaturas altas, throttling, ruido."],
+        "medicion": ["Temperaturas en carga y clocks sostenidos."],
+        "herramientas": ["HWiNFO, Afterburner"],
+        "librerias": ["N/A"],
+    },
+    "pasta termica": {
+        "aliases": ["pasta térmica", "thermal paste", "compound"],
+        "definicion": "Material que mejora contacto térmico entre chip y disipador.",
+        "profundo": "Una mala aplicación o envejecimiento aumenta resistencia térmica. En laptops, el ‘pump‑out’ puede elevar temperaturas con el tiempo.",
+        "impacto": ["Subida gradual de temperatura, fans al máximo, throttling."],
+        "medicion": ["Comparar temperaturas antes/después; delta T bajo carga."],
+        "herramientas": ["HWiNFO; kits de mantenimiento"],
+        "librerias": ["N/A"],
+    },
+    "ventilacion": {
+        "aliases": ["flujo de aire", "airflow"],
+        "definicion": "Movimiento de aire en el gabinete para extraer calor.",
+        "profundo": "Balance presión positiva/negativa y rutas claras (entrada frontal/abajo, salida trasera/arriba). Filtros sucios y cables mal gestionados elevan temperaturas.",
+        "impacto": ["Hotspots, GPU/CPU más calientes, ruido."],
+        "medicion": ["Temperaturas de GPU hotspot/CPU package; comparar con panel lateral abierto."],
+        "herramientas": ["HWiNFO, Afterburner"],
+        "librerias": ["N/A"],
+    },
+    "refrigeracion liquida": {
+        "aliases": ["aio", "watercooling", "refrigeración líquida", "refrigeracion líquida"],
+        "definicion": "Sistema que usa líquido para mover calor a un radiador.",
+        "profundo": "AIO puede mejorar picos térmicos y ruido, pero introduce bomba (desgaste) y montaje crítico (posición del radiador para evitar burbujas en la bomba).",
+        "impacto": ["Si falla bomba: temperaturas suben rápido y hay throttling/apagado."],
+        "medicion": ["RPM bomba/fans, temperatura en carga, ruido anormal."],
+        "herramientas": ["HWiNFO, software del fabricante"],
+        "librerias": ["N/A"],
+    },
+    "temperatura operativa": {
+        "aliases": ["temperaturas", "temp", "°c", "celsius"],
+        "definicion": "Rango de temperatura seguro donde el componente opera estable.",
+        "profundo": "Cada chip tiene límites: CPU package/junction y GPU hotspot. Lo clave es sostener clocks sin rebasar límites.",
+        "impacto": ["Más temperatura: menor boost, más ruido, menor vida útil."],
+        "medicion": ["CPU package y GPU hotspot; comparar idle vs carga."],
+        "herramientas": ["HWiNFO, Afterburner"],
+        "librerias": ["N/A"],
+    },
+    "thermal throttling": {
+        "aliases": ["throttling", "limitador térmico", "thermal throttle"],
+        "definicion": "Reducción automática de rendimiento por sobrecalentamiento.",
+        "profundo": "No siempre se ve como 100°C; puede activarse por hotspot, VRM, SSD o power limit. Se identifica por caída de clocks coincidiendo con picos de temperatura o flags de limitación.",
+        "impacto": ["FPS cae tras 5–15 min; stutter; clocks oscilan."],
+        "medicion": ["Flags ‘Thermal/Power limit’, clocks vs temperatura, frametime."],
+        "herramientas": ["HWiNFO, Afterburner, CapFrameX"],
+        "librerias": ["N/A"],
+    },
+    "latencia de memoria": {
+        "aliases": ["latencia ram", "timings", "cl", "cas", "tcl", "trcd", "trp", "tras"],
+        "definicion": "Tiempo que tarda la RAM en responder a una solicitud.",
+        "profundo": "Frecuencia alta no siempre gana si los timings son peores. En juegos CPU‑bound, latencia y ancho de banda afectan 1% lows. Infinity Fabric (AMD) y gear modes (Intel) cambian la relación frecuencia/latencia.",
+        "impacto": ["Stutter y 1% lows pobres incluso con ‘CPU fuerte’."],
+        "medicion": ["Bench de memoria (AIDA64), comparar perfiles XMP/EXPO."],
+        "herramientas": ["AIDA64, CPU‑Z, HWiNFO"],
+        "librerias": ["N/A"],
+    },
+    "dual channel": {
+        "aliases": ["doble canal", "2x8", "2x16", "dual-channel", "dualchannel"],
+        "definicion": "Modo de memoria que duplica el ancho de banda usando módulos emparejados.",
+        "profundo": "Crítico en iGPU y beneficioso en algunos juegos y cargas. Single‑channel reduce ancho de banda y puede aumentar frametime spikes.",
+        "impacto": ["FPS menor y stutter en iGPU; cargas de texturas más irregulares."],
+        "medicion": ["CPU‑Z muestra Channel # Dual/Single; comparar FPS."],
+        "herramientas": ["CPU‑Z, HWiNFO"],
+        "librerias": ["N/A"],
+    },
+    "gabinete": {
+        "aliases": ["case", "chasis", "torre"],
+        "definicion": "Estructura que aloja y protege componentes.",
+        "profundo": "Diseño de malla frontal, espacio para radiadores, y rutas de cableado determinan airflow. Buen case reduce temperatura y ruido sin cambiar hardware.",
+        "impacto": ["Case cerrado/mal ventilado: más throttling."],
+        "medicion": ["Comparar temperaturas con panel abierto."],
+        "herramientas": ["HWiNFO"],
+        "librerias": ["N/A"],
+    },
+    "factor de forma": {
+        "aliases": ["atx", "matx", "itx", "mini itx", "micro atx"],
+        "definicion": "Estándar de tamaño/compatibilidad física de placas, gabinetes y PSU.",
+        "profundo": "Afecta expansión, número de slots, airflow y compatibilidad de refrigeración. En ITX, temperaturas y VRM suelen ser más críticas.",
+        "impacto": ["Menos expansión; mayor densidad térmica."],
+        "medicion": ["Compatibilidad física y térmica según componentes."],
+        "herramientas": ["Especificaciones del fabricante"],
+        "librerias": ["N/A"],
+    },
+    "perifericos": {
+        "aliases": [
+            "periféricos",
+            "peripherals",
+            "mouse",
+            "raton",
+            "ratón",
+            "teclado",
+            "keyboard",
+            "control",
+            "mando",
+            "gamepad",
+            "joystick",
+            "headset",
+            "microfono",
+            "micrófono",
+        ],
+        "definicion": "Dispositivos externos de entrada/salida como mouse, teclado, control y audio.",
+        "profundo": "Impactan latencia percibida (input lag) y estabilidad: polling rate alto exige USB/CPU; drivers y hubs pueden introducir DPC latency (tirones y cortes de audio). En competitivo, el ‘frame pacing’ y la ruta USB (puerto, controlador, hub) importan tanto como los FPS.",
+        "impacto": ["Input lag, microcortes de audio, desconexiones USB, stutter por DPC/ISR altos."],
+        "medicion": ["Polling real, DPC latency, eventos USB, pruebas de input y estabilidad bajo carga."],
+        "herramientas": ["LatencyMon, USBView, MouseTester, Event Viewer"],
+        "librerias": ["pyusb", "hidapi", "inputs"],
+    },
+    "monitor": {
+        "aliases": ["pantalla", "display"],
+        "definicion": "Dispositivo de salida visual.",
+        "profundo": "Panel (IPS/VA/OLED), tiempo de respuesta, VRR (G‑Sync/Freesync) y overdrive impactan blur, input lag y tearing. La experiencia depende tanto de FPS como de frame pacing.",
+        "impacto": ["Tearing si no hay VRR/V‑Sync; ghosting si overdrive mal."],
+        "medicion": ["Hz real, VRR activo, frame time, pruebas UFO."],
+        "herramientas": ["OSD del monitor, TestUFO, RTSS"],
+        "librerias": ["N/A"],
+    },
+    "tasa de refresco": {
+        "aliases": ["hz", "refresh rate", "frecuencia de refresco"],
+        "definicion": "Número de actualizaciones por segundo del panel (Hz).",
+        "profundo": "Para suavidad, importa alinear FPS con Hz y evitar picos de frametime. En competitivo, 144/240 Hz reduce latencia percibida; VRR ayuda a suavidad sin tearing.",
+        "impacto": ["Hz mal configurado (ej. 60 Hz) limita fluidez aunque la GPU haga 200 FPS."],
+        "medicion": ["Configurar Hz en SO; verificar con test de navegador/OSD."],
+        "herramientas": ["Configuración de pantalla, OSD, TestUFO"],
+        "librerias": ["N/A"],
+    },
+    "resolucion nativa": {
+        "aliases": ["resolución nativa", "resolucion", "native resolution"],
+        "definicion": "Resolución óptima del monitor donde el panel muestra píxeles 1:1.",
+        "profundo": "Usar resoluciones no nativas fuerza escalado (borrosidad/artefactos). Técnicas como DLSS/FSR renderizan interno menor y escalan; eso es distinto de usar resolución incorrecta en escritorio.",
+        "impacto": ["Imagen borrosa o escalado incorrecto; rendimiento cambia con resolución."],
+        "medicion": ["Verificar resolución en SO y en juego; revisar escalado."],
+        "herramientas": ["Panel de control GPU, configuración del juego"],
+        "librerias": ["N/A"],
+    },
+    "bus de datos": {
+        "aliases": ["bus", "ancho de banda", "bandwidth"],
+        "definicion": "Canal de transferencia entre componentes.",
+        "profundo": "Cuellos por bus aparecen cuando la tasa de datos excede capacidad (PCIe, memoria, almacenamiento). En GPUs, PCIe rara vez limita en x16 moderno, pero puede en x4/x1 o eGPU.",
+        "impacto": ["Stutter al mover grandes assets; degradación en eGPU o enlaces reducidos."],
+        "medicion": ["Link speed/width, métricas de transferencia, frametime."],
+        "herramientas": ["GPU‑Z, HWiNFO"],
+        "librerias": ["N/A"],
+    },
+    "cache": {
+        "aliases": ["caché", "l1", "l2", "l3", "3d v-cache", "v-cache"],
+        "definicion": "Memoria rápida en CPU para datos frecuentes.",
+        "profundo": "Más caché reduce accesos a RAM y baja latencias. En juegos, caché grande (ej. 3D V‑Cache) puede mejorar 1% lows y FPS en escenarios CPU‑bound.",
+        "impacto": ["Mejor consistencia; menor sensibilidad a latencia RAM en algunos casos."],
+        "medicion": ["Benchmarks y frame time; comparar escenarios CPU‑bound."],
+        "herramientas": ["CapFrameX, benchmarks por juego"],
+        "librerias": ["N/A"],
+    },
+    "controlador": {
+        "aliases": ["controller", "controlador de almacenamiento", "controlador usb", "controlador de red"],
+        "definicion": "Componente lógico/físico que gestiona un dispositivo (con driver).",
+        "profundo": "Drivers de controlador influyen en latencia (DPC), estabilidad y throughput. Un driver defectuoso puede causar stutter, audio pops o desconexiones.",
+        "impacto": ["Cortes de audio, tirones, desconexiones USB, ping inestable."],
+        "medicion": ["DPC latency, eventos del sistema, pruebas aisladas por driver."],
+        "herramientas": ["LatencyMon, Event Viewer, Device Manager"],
+        "librerias": ["wmi (Windows)"],
+    },
+    "sensores termicos": {
+        "aliases": ["sensores térmicos", "sensor", "hotspot", "junction"],
+        "definicion": "Sensores que miden temperaturas en CPU/GPU/VRM/SSD.",
+        "profundo": "No todos los sensores son iguales: GPU hotspot puede ser 10–25°C más que GPU core. En CPU importa package. Interpretar bien evita diagnósticos incorrectos.",
+        "impacto": ["Throttle por hotspot/VRM aunque ‘CPU core’ no se vea tan alto."],
+        "medicion": ["Comparar core vs hotspot vs VRM; revisar flags de limitación."],
+        "herramientas": ["HWiNFO, Afterburner"],
+        "librerias": ["N/A"],
+    },
+    "vida util": {
+        "aliases": ["vida útil", "durabilidad", "degradación"],
+        "definicion": "Tiempo estimado de funcionamiento óptimo antes de fallos o degradación.",
+        "profundo": "Se acelera por temperatura alta sostenida, voltaje excesivo, polvo, ciclos térmicos y mala energía (ripple). En SSD importa TBW y temperatura.",
+        "impacto": ["Mayor tasa de fallos; thermal issues; errores de almacenamiento."],
+        "medicion": ["SMART en discos, temperaturas históricas, estabilidad."],
+        "herramientas": ["CrystalDiskInfo (SMART), HWiNFO"],
+        "librerias": ["psutil (básico)"],
+    },
+    "mantenimiento preventivo": {
+        "aliases": ["mantenimiento", "limpieza", "preventivo"],
+        "definicion": "Acciones para evitar fallas: limpieza, revisión térmica, drivers/firmware y verificación de energía.",
+        "profundo": "La mayor ganancia suele venir de controlar polvo/airflow, actualizar drivers/chipset, y validar temperaturas/voltajes bajo carga. Planificar cada 3–6 meses reduce throttling y fallos.",
+        "impacto": ["Mejor consistencia de FPS, menos crasheos, menos ruido."],
+        "medicion": ["Antes/después: temperaturas, clocks sostenidos, 1% lows."],
+        "herramientas": ["Aire comprimido, brocha antiestática, HWiNFO, Afterburner"],
+        "librerias": ["N/A"],
+    },
+}
+
+_HW_CONCEPT_ALIASES: dict[str, str] = {}
+for _k, _v in _HW_CONCEPTS.items():
+    _HW_CONCEPT_ALIASES[_k] = _k
+    aliases = _v.get("aliases") if isinstance(_v, dict) else None
+    if isinstance(aliases, list):
+        for a in aliases:
+            if isinstance(a, str) and a.strip():
+                _HW_CONCEPT_ALIASES[a.strip().lower()] = _k
+
+def _kb_format_concept(topic_key: str, item: dict[str, Any]) -> str:
+    title = topic_key.strip().title()
+    definicion = str(item.get("definicion") or "").strip()
+    profundo = str(item.get("profundo") or "").strip()
+    impacto = item.get("impacto") if isinstance(item.get("impacto"), list) else []
+    medicion = item.get("medicion") if isinstance(item.get("medicion"), list) else []
+    herramientas = item.get("herramientas") if isinstance(item.get("herramientas"), list) else []
+    librerias = item.get("librerias") if isinstance(item.get("librerias"), list) else []
+    lines: list[str] = [f"{title}"]
+    if definicion:
+        lines.append(f"Definición: {definicion}")
+    if profundo:
+        lines.append(f"Profundización: {profundo}")
+    if impacto:
+        lines.append("Impacto típico: " + "; ".join(str(x) for x in impacto if str(x).strip()))
+    if medicion:
+        lines.append("Cómo medir/verificar: " + "; ".join(str(x) for x in medicion if str(x).strip()))
+    if herramientas:
+        lines.append("Herramientas: " + "; ".join(str(x) for x in herramientas if str(x).strip()))
+    if librerias:
+        lines.append("Librerías (Python): " + "; ".join(str(x) for x in librerias if str(x).strip()))
+    return "\n".join([l for l in lines if l.strip()])
+
+def _kb_find_concept(query: str) -> tuple[str, dict[str, Any]] | tuple[str, None]:
+    q = (query or "").strip().lower()
+    if not q:
+        return ("", None)
+    if q in _HW_CONCEPT_ALIASES:
+        k = _HW_CONCEPT_ALIASES[q]
+        return (k, _HW_CONCEPTS.get(k))
+    q2 = re.sub(r"\s+", " ", q).strip()
+    if q2 in _HW_CONCEPT_ALIASES:
+        k = _HW_CONCEPT_ALIASES[q2]
+        return (k, _HW_CONCEPTS.get(k))
+    for alias, key in _HW_CONCEPT_ALIASES.items():
+        if alias and alias in q2:
+            return (key, _HW_CONCEPTS.get(key))
+    return ("", None)
+
 def _kb_load(path: str) -> Any:
     p = (path or "").strip()
     if not p or not os.path.exists(p):
@@ -2505,16 +3003,29 @@ def _kb_get(kind: str) -> Any:
         return KB_CACHE.get(kind)
     path = KB_HARDWARE_PATH if kind == "hardware" else KB_SOFTWARE_PATH if kind == "software" else KB_GENERAL_PATH
     data = _kb_load(path)
+    if data is None and kind == "hardware":
+        data = {"conceptos": _HW_CONCEPTS}
     KB_CACHE[kind] = data
     return data
 
 def _kb_search_text(data: Any, query: str) -> str:
-    if not data or not isinstance(query, str) or not query.strip():
+    if not isinstance(query, str) or not query.strip():
         return ""
+    q = query.strip()
+    if isinstance(data, dict) and isinstance(data.get("conceptos"), dict):
+        concepts = data.get("conceptos")
+        if isinstance(concepts, dict):
+            key, item = _kb_find_concept(q)
+            if isinstance(item, dict) and key:
+                return _kb_format_concept(key, item)
+    if isinstance(data, dict) and isinstance(data.get("conceptos"), dict) and isinstance(data["conceptos"].get("hardware"), dict):
+        key, item = _kb_find_concept(q)
+        if isinstance(item, dict) and key:
+            return _kb_format_concept(key, item)
     try:
         raw = json.dumps(data, ensure_ascii=False)
-        if query.lower() in raw.lower():
-            return f"Referencia encontrada: {query}"
+        if q.lower() in raw.lower():
+            return f"Referencia encontrada: {q}"
         return ""
     except Exception:
         return ""
@@ -3419,7 +3930,19 @@ def api_chat():
 
 @app.get("/@vite/client")
 def vite_client():
-    return ("", 204)
+    return (
+        """
+(() => {
+  const el = document.documentElement;
+  if (!el) return;
+  const name = (el.nodeName || "").toLowerCase();
+  const ns = el.namespaceURI || "";
+  if (name === "svg" || ns.includes("svg")) return;
+})();
+""".lstrip(),
+        200,
+        {"Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store"},
+    )
 
 @app.get("/health")
 def health():
